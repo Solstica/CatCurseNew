@@ -1,0 +1,61 @@
+V10.1 Microsoft Pinyin compatibility overlay
+===========================================
+This compatibility overlay is already integrated in V10.1, including src/ime_candidate_policy.h, src/ime_candidates_win.h, ime_candidate_test.cpp and Check-IME.cmd. No manual file replacement is needed. Keep NativeCandidates::sample(RECT&) and stop() existing signatures.
+
+Main.cpp (after CommandLineToArgvW/freeArgs setup, before normal startup):
+    if(argc>=2 && wcscmp(argv[1],L"--ime-diagnostic")==0){
+        freeArgs(); return catime::runDiagnostic(getExeDir()+L"\\ime-diagnostic.log");
+    }
+
+Source evidence / diagnosis:
+- Existing V10 enumerated only trusted top-level HWNDs; a trusted Windows
+  TextInputHost child of ApplicationFrameHost couldn't be reached.
+- Existing V10 queried a strict IME_Candidate_Window using FindFirst, so
+  missing ID or a hidden first result failed closed. That is a possible
+  cause of the user's report, not a measured diagnosis of their machine.
+- Microsoft official IME accessibility contract:
+  https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements
+  distinguishes conversion and prediction IDs, and selection metadata.
+  Official native IME show/hide/change events documented:
+  https://learn.microsoft.com/en-us/windows/win32/winauto/event-constants
+  The events are merely discovery hints, never standalone proof.
+- Microsoft accessibility / native candidate geometry have varied across
+  Windows releases. The known exact legacy candidate host/view class pair
+  is a compatibility path, not a claimed official API contract.
+- Foreground caret geometry from GetGUIThreadInfo:
+  https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo
+
+New behavior:
+1) Retain primary fixed conversion ID; search all matching elements, verify
+   visible physical rectangle, current foreground, trusted system host.
+   No prediction ID acceptance.
+2) Examine trusted native children of Windows ApplicationFrameHost or
+   recognized input hosts. Require actual owner process/system directory;
+   the frame alone never counts as a candidate. Use native IME event
+   HWND hints to locate unusual candidate children. No keyboard hook.
+3) Known visible legacy View/Host class pair, never the persistent Host
+   alone. For standalone View require actual caret adjacency.
+4) Trusted modern host fallback only for Chinese foreground layout,
+   close Win32 caret, compact horizontal row of 2..12 real selectable
+   controls. Exclude generic grid, document, edit, tab, buttons and
+   ancestor prediction/emoji/clipboard panels. No geometry-only fallback
+   for arbitrary TextInputHost or generic CoreWindow.
+5) Allow known candidate widths down to 32 DIP, retain stricter structure
+   threshold. Optional integrate minimum width for native snapshots in
+   Perch::target; don't relax WeaselPanel detection or unsafe screen bounds.
+6) UIA provider scans are bounded and off main thread. Stale HWND/layout
+   snapshots invalidated. Existing selection click and other behavior retained.
+7) Owner-run Check-IME.cmd waits 20s; use Notepad with innocuous Pinyin,
+   close candidate by selecting, then test again. Logs in local
+   ime-diagnostic.log. It contains only fixed ID category codes, trusted
+   system process basename, sanitized class, physical rectangles, control
+   type, count, hit/reason codes and input layout/caret availability. No
+   window title, Name, Value, clipboard, typed text, key events, raw arbitrary
+   AutomationIds, user filesystem paths or network transmission. Normal
+   app doesn't log. No need to run as administrator. Do not commit the log.
+8) 51 pure policy checks passed. Actual two Windows x64 compile entry
+   builds passed. Native Windows and user's actual Microsoft Pinyin provider
+   have not been tested; user report may require one more targeted adjustment
+   based on the optional metadata diagnostics. Do not claim universal fix.
+
+Main integration additionally allows low-rate exact official ID / legacy View discovery when the foreground legacy HKL is non-CJK; the unknown-ID row remains strictly Chinese-layout and caret gated. The optional diagnostic prints the actual HKL category, not a misleading hard language gate. The final Native Perch target accepts smaller trusted widths (32px) while existing WeaselPanel uses 54px. Native detection no longer waits for the unclicked mouse to pause; drag, other priority actions and hidden edge scene still take priority.

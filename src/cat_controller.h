@@ -23,6 +23,7 @@ public:
     static constexpr double DV = CatRig::SE;
     static constexpr double FQ = 0.5441628894385094; // pow(sin(22 deg), 0.62)
     static constexpr double HA = -PI * 0.25;
+    static constexpr double MAX_GROUND_SPEED=500.; // model units/s, includes all radial and lateral terms
 
     struct GripOut {
         bool valid = false;
@@ -57,6 +58,40 @@ public:
     void land(double sx,double sy,double angle) {
         t_={wq(sx),Bq(sy)}; q_=g_=angle;
     }
+    // Initialize a new controller from the frame that was actually drawn.
+    // Keep its root anchor and convert world yaw back into the local clip.
+    void adoptDisplayed(const FrameOut& shown,double now) {
+        land(shown.x,shown.y,shown.pose.root.yaw);
+        auto local=shown.pose;local.root.yaw=0.;
+        packBlend(local,Xq_.data());zq_=Xq_;Lq_=1./60.;
+        startBlend(.20);XA_=0.;WA_=0.;lV_=now;zA_.reset();
+        lastOut_=shown;lastOut_.hotX=RA_.x;lastOut_.hotY=RA_.y;hasLastOut_=true;
+        for(auto& f:feet_)f={};
+    }
+    // Monitor-local DIPs are a coordinate chart, not a new physical cat
+    // position. Transform every absolute model anchor before using new bounds.
+    void rebase(double oldLeft,double oldTop,double oldDpi,double newLeft,double newTop,double newDpi){
+        if(!(oldDpi>0&&newDpi>0))return;
+        const double ratio=oldDpi/newDpi, dx=(oldLeft-newLeft)/newDpi, dy=(oldTop-newTop)/newDpi;
+        auto px=[&](double v){return v*ratio+dx;};
+        auto py=[&](double v){return v*ratio+dy;};
+        auto mx=[&](double v){return v*ratio+wq(dx);};
+        auto mz=[&](double v){return v*ratio+Bq(dy);};
+        auto model=[&](double& x,double& z){x=mx(x);z=mz(z);};
+        model(t_.x,t_.z);model(C_.x,C_.z);model(MV_,M_);
+        if(IA_.active){IA_.px=px(IA_.px);IA_.py=py(IA_.py);model(IA_.x,IA_.z);}
+        if(pA_.hasH)model(pA_.hx,pA_.hz);
+        if(j_.active&&j_.hasH)model(j_.hx,j_.hz);
+        if(mA_.active)model(mA_.x,mA_.z);
+        RA_.x=px(RA_.x);RA_.y=py(RA_.y);Sq_.x=px(Sq_.x);Sq_.y=py(Sq_.y);
+        RA_.hist.clear();shake_.reset();shakeRes_={};eV_=0.;
+        // Do not stretch the feet across two differently scaled displays.
+        for(auto& f:feet_)f={};
+        l_.x*=ratio;l_.z*=ratio;w_.v=std::min(w_.v*ratio,MAX_GROUND_SPEED);
+        if(hasLastOut_){lastOut_.x=px(lastOut_.x);lastOut_.y=py(lastOut_.y);
+            lastOut_.hotX=px(lastOut_.hotX);lastOut_.hotY=py(lastOut_.hotY);
+            if(lastOut_.grip.valid){lastOut_.grip.x=px(lastOut_.grip.x);lastOut_.grip.y=py(lastOut_.grip.y);}}
+    }
 
     void setBounds(double w, double h) {
         PA_ = w > 0 ? w : 1e30;
@@ -73,24 +108,19 @@ public:
 
     void setScale(double s) {
         if (!(s > 0.0) || s == GA_) return;
-        double ox = wq(RA_.x), oz = Bq(RA_.y);
-        GA_ = s;
-        double dx = wq(RA_.x) - ox, dz = Bq(RA_.y) - oz;
-        t_.x += dx; t_.z += dz;
-        C_.x += dx; C_.z += dz;
-        MV_ += dx; M_ += dz;
-        if (pA_.hasH) { pA_.hx += dx; pA_.hz += dz; }
-        if (mA_.active) { mA_.x += dx; mA_.z += dz; }
-        if (IA_.active) { IA_.x += dx; IA_.z += dz; }
-        if (j_.active && j_.hasH) { j_.hx += dx; j_.hz += dz; }
-        for (int i = 0; i < 4; ++i) {
-            if (!feet_[i].inited) continue;
-            feet_[i].x += dx; feet_[i].z += dz;
-            if (feet_[i].stepping) {
-                feet_[i].step.x += dx; feet_[i].step.z += dz;
-                if (feet_[i].step.hasTarget) { feet_[i].step.tx += dx; feet_[i].step.tz += dz; }
-            }
-        }
+        // Preserve the displayed physical ground anchor instead of scaling
+        // its possibly huge offset from the pointer. Follow the new reach.
+        const double ratio=GA_/s;
+        GA_=s;
+        auto model=[&](double& x,double& z){x*=ratio;z*=ratio;};
+        model(t_.x,t_.z);model(C_.x,C_.z);model(MV_,M_);
+        if(pA_.hasH)model(pA_.hx,pA_.hz);
+        if(mA_.active)model(mA_.x,mA_.z);
+        if(IA_.active)model(IA_.x,IA_.z);
+        if(j_.active&&j_.hasH)model(j_.hx,j_.hz);
+        for(auto& f:feet_)f={};
+        l_.x*=ratio;l_.z*=ratio;w_.v=std::min(w_.v*ratio,MAX_GROUND_SPEED);
+        if(hasLastOut_)lastOut_.scale=s;
     }
 
     void pointerMove(double x, double y, double nowMs) {
@@ -231,6 +261,7 @@ public:
     // Adaptive target frame rate hint: 0=active full refresh, 1=gentle transition (60Hz), 2=calm sit/sleep/idle (30Hz)
     bool sleeping() const { return pA_.name == ClipId::Sleep; }
     int motionTier() const {
+        if(std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)>oA_+12.)return 0;
         if ((pA_.name == ClipId::Sleep || pA_.name == ClipId::Sit || (pA_.name == ClipId::Idle && nA_ == ClipId::Idle)) &&
             !j_.active && !mA_.active && !tq_.active && !w_.active && !Z_.active && !dq_.active &&
             std::fabs(V_) < 0.1 && rq_ < 2.0 && lV_ >= bA_.until) {
@@ -258,6 +289,13 @@ public:
         XA_ += dt;
         double m = std::max(FA_, (pA_.name == ClipId::Sleep || pA_.name == ClipId::LieDown) ? 5.0 : (isRestClip(pA_.name) ? 3.5 : 2.5));
         bool D = (U > m);
+        // Pointer inactivity alone does not mean the distant cat is idle.
+        // Prevent rest/turn-to-sit until its body actually catches up.
+        const bool bodyFar=std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)>oA_+12.;
+        if(bodyFar&&!isTrick(pA_.name)){
+            XA_=0.;zA_.reset();
+            if(isRestClip(pA_.name)||(pA_.name==ClipId::Wake&&pA_.full))wakeUp(true);
+        }
 
         if (shakeRes_.n > 0 && lV_ - d_ > 350.0) shakeRes_ = {};
         if (lV_ - d_ > 350.0 && lV_ > DA_ && !isTrick(pA_.name)) { hA_ = true; s_ = false; }
@@ -930,7 +968,7 @@ private:
 
     void startDash() {
         double dist = std::hypot(wq(RA_.x) - t_.x, Bq(RA_.y) - t_.z) - oA_;
-        w_ = {true, 0.0, clamp(dist / 0.3, 500.0, 9000.0)};
+        w_ = {true, 0.0, clamp(dist / 0.3, 350.0, MAX_GROUND_SPEED)};
     }
 
     void checkShake(double nowMs) {
@@ -1053,12 +1091,13 @@ private:
         } else if (m > oA_) {
             double x = m - oA_, gA;
             if (w_.active) {
-                w_.max = std::max(w_.max, x / 0.35);
+                w_.max = std::min(MAX_GROUND_SPEED,std::max(w_.max, x / 0.35));
                 w_.v = std::min({w_.v + w_.max / 0.07 * dt, w_.max, x / 0.055 + 40.0});
                 gA = std::max(0.0, x - w_.v * dt);
                 if (gA < 5.0) w_.active = false;
             } else {
-                gA = std::min(x * std::exp(-dt / 0.026), 34.0);
+                // Do not clip the remaining gap to 34 model units: that was a one-frame teleport.
+                gA = x * std::exp(-dt / 0.026);
             }
             t_.x += S / m * (x - gA);
             t_.z += U / m * (x - gA);
@@ -1093,6 +1132,11 @@ private:
                 if (L_ == 0.0) EA_ = 0.0;
             }
         }
+        // The sum of the existing radial pull, rest-turn and side-slip
+        // terms must remain real ground motion on every substep.
+        const double advanceX=t_.x-aA,advanceZ=t_.z-MA;
+        const double travel=std::hypot(advanceX,advanceZ),limit=MAX_GROUND_SPEED*dt;
+        if(travel>limit){t_.x=aA+advanceX*limit/travel;t_.z=MA+advanceZ*limit/travel;}
         l_.x = (t_.x - aA) / dt;
         l_.z = (t_.z - MA) / dt;
     }

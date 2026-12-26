@@ -28,8 +28,9 @@ struct WindowReaction {
         origin=shown;started=now;kind=choice;running=true;puff=hiss=faceArch=hissPhase=0;
         const double sc=shown.scale;
         tx=bounded(targetX,0,w);ty=bounded(targetY,0,h);
-        sx=bounded(shown.x,72*sc,w-72*sc);
-        sy=bounded(shown.y,100*sc,h-30*sc);
+        const bool inX=shown.x>=0&&shown.x<=w,inY=shown.y>=0&&shown.y<=h;
+        sx=inX?bounded(shown.x,72*sc,w-72*sc):shown.x;
+        sy=inY?bounded(shown.y,100*sc,h-30*sc):shown.y;
         ex=sx;ey=sy;
         double dx=tx-sx,dy=ty-sy,dist=std::hypot(dx,dy);
         yaw=dist>1?std::atan2(dx,dy/CatRig::SE):shown.pose.root.yaw;
@@ -38,8 +39,9 @@ struct WindowReaction {
         if(kind==ReactionKind::Curious && dist>1){
             // Approach by up to a short walk, not a teleport across a monitor.
             const double approach=std::min(86*sc,std::max(0.,dist-30*sc));
-            ex=bounded(sx+approach*dx/dist,72*sc,w-72*sc);
-            ey=bounded(sy+approach*dy/dist,100*sc,h-30*sc);
+            ex=sx+approach*dx/dist;ey=sy+approach*dy/dist;
+            if(inX)ex=bounded(ex,72*sc,w-72*sc);
+            if(inY)ey=bounded(ey,100*sc,h-30*sc);
         }
     }
     // Writes the final grounded pose even if this call returns false.

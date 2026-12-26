@@ -1,6 +1,7 @@
 # Runtime files generated next to CatCursor.exe
 /preferences.txt
 /bench.log
+/ime-diagnostic.log
 /v*-test.log
 /*-test.log
 

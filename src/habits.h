@@ -1,23 +1,26 @@
 #pragma once
 #include "pounce.h"
+#include "edge_peek.h"
 namespace cat {
 struct Habits {
     enum Action {None,Wash,Groom,Yawn,Peek,Knead,TailWatch,Tilt,Loaf,BackSit};
     Action current=None;
     bool anchorReady=false;
     double holdX=0,holdY=0,holdYaw=0;
+    CatPose holdEntry{};
     bool holdingAnchor() const{return current!=None && current!=Peek && (manual||current==Tilt);}
     int clicks=0,next=0,restRounds=0;
     bool done=false,manual=false;
-    double clicked=0,cx=0,cy=0,started=0,edge=0;
-    double nextIdle=1450,peekExit=-1;
-    Pounce::Frame peekLast{};
+    double clicked=0,cx=0,cy=0,started=0;
+    double nextIdle=1450;
+    EdgePeek peek{};
+    bool edgeLatched=false;
     static double e(double a){return Pounce::ease(a);}
     static double duration(Action a){
         switch(a){
             case Wash:return 2950; case Groom:return 2680; case Yawn:return 2260;
             case Knead:return 3400; case TailWatch:return 3300; case Tilt:return 2850;
-            case Loaf:return 4200; case BackSit:return 4200; case Peek:return 2800;
+            case Loaf:return 4200; case BackSit:return 4200; case Peek:return 6200;
             default:return 1;
         }
     }
@@ -33,9 +36,9 @@ struct Habits {
         return std::clamp(v,lo,hi);
     }
     void start(Action a,double now,bool demo=false){
-        current=a;started=now;manual=demo;done=true;peekExit=-1;anchorReady=false;
+        current=a;started=now;manual=demo;done=true;peek.cancel();anchorReady=false;
     }
-    void interrupt(){current=None;manual=false;done=false;restRounds=0;nextIdle=1450;peekExit=-1;}
+    void interrupt(){if(current==Peek)edgeLatched=true;peek.cancel();current=None;manual=false;done=false;restRounds=0;nextIdle=1450;}
     bool click(double now,double px,double py){
         if(now-clicked>320||std::hypot(px-cx,py-cy)>24)clicks=0;
         clicked=now;cx=px;cy=py;
@@ -47,18 +50,24 @@ struct Habits {
         if(current==Peek||current==Tilt||manual)return;
         interrupt();
     }
-    bool settledPeek(double now) const {return current==Peek && peekExit<0 && now-started>=1800;}
+    bool settledPeek(double) const {return current==Peek && peek.settled();}
+    bool edgeActive()const{return current==Peek&&peek.active();}
     double eyeAlpha(double now) const{
+        if(current==Peek)return peek.eyeAlpha();
         if(current!=Yawn)return 1;
         double t=(now-started)/duration(Yawn);
         return 1-e(t/.12)*e((1-t)/.16);
     }
-    void animate(Pounce::Frame& f,double now,double idle,double w,double h){
-        // The edge is a persistent state, not a one-shot idle clip.
+    void animate(Pounce::Frame& f,double now,double idle,double w,double h,EdgeInput outer={},const Pounce::Frame* shown=nullptr,EdgeSide previewEdge=EdgeSide::Auto){
+        // On Windows the pointer is clamped to accessible desktop pixels.
+        // The caller supplies topology-aware entry/hold edges in physical
+        // coordinates; the default remains useful for single-screen tests.
+        if(outer.entry==EdgeSide::Auto)outer.entry=OuterEdges::choose({0,0,w,h},f.hotX,f.hotY,5);
+        if(outer.hold==EdgeSide::Auto)outer.hold=OuterEdges::choose({0,0,w,h},f.hotX,f.hotY,12);
+        if(outer.hold==EdgeSide::None)edgeLatched=false;
         if(current==None && !manual){
-            if(edgeDistance(f,w,h)<=5 && idle>=420){
-                edge=edgeYaw(f,w,h);
-                start(Peek,now);
+            if(!edgeLatched&&outer.entry!=EdgeSide::None&&idle>=420){
+                start(Peek,now);edgeLatched=true;
             }else if(!done && idle>=nextIdle && idle<20000){
                 static constexpr Action sequence[]={Wash,Groom,Yawn,Knead,TailWatch,Tilt,Loaf,BackSit};
                 start(sequence[next],now);next=(next+1)%8;
@@ -68,60 +77,22 @@ struct Habits {
         if(current==None)return;
         const double elapsed=std::max(0.,now-started);
         if(current==Peek){
-            if(manual && elapsed<350)edge=edgeYaw(f,w,h);
-            const bool nearEdge=edgeDistance(f,w,h)<=12;
-            if((!manual && !nearEdge) || (manual && elapsed>=duration(Peek))){
-                if(peekExit<0)peekExit=now;
-                double t=e((now-peekExit)/280.);
-                f.pose=CatPose::lerp(peekLast.pose,f.pose,t);
-                f.x=peekLast.x+(f.x-peekLast.x)*t;
-                f.y=peekLast.y+(f.y-peekLast.y)*t;
-                if(t>=1)interrupt();
-                return;
+            if(!peek.active()){
+                auto edge=outer.entry;
+                if(manual)edge=previewEdge==EdgeSide::Auto?OuterEdges::choose({0,0,w,h},f.hotX,f.hotY,1e30):previewEdge;
+                if(edge==EdgeSide::None){current=None;manual=false;return;}
+                auto base=shown?*shown:f;
+                base.hotX=f.hotX;base.hotY=f.hotY;base.scale=f.scale;
+                peek.start(base,edge,w,h,now,manual);
+                if(!peek.active()){current=None;manual=false;return;}
             }
-            if(peekExit>=0){peekExit=-1;started=now;}
-            if(!manual && nearEdge){
-                const double d=edgeDistance(f,w,h);
-                // Change edge only when the old one is no longer close.
-                const double old=edge==-PI*.5?f.hotX:edge==PI*.5?w-1-f.hotX:edge==PI?f.hotY:h-1-f.hotY;
-                if(old>12 && d<=5)edge=edgeYaw(f,w,h);
-            }
-            const double sec=elapsed*.001;
-            const double weight=e(elapsed/230.);
-            auto q=CatPose::rest();
-            q.root.yaw=edge;
-            const double lean=.5+.5*std::sin(sec*3.6);
-            q.chest.y=23;q.chest.z=15;
-            q.pelvis.y=22;
-            q.head.y=(edge==0?24:edge==PI?49:42)+2*lean;
-            q.head.z=37+5*lean;
-            q.head.pitch=.18+.10*lean;
-            q.head.yaw=.25*std::sin(sec*2.4);
-            q.head.roll=.09*std::sin(sec*4);
-            q.eyes.lookX=std::sin(sec*2.4);
-            q.earR.pitch=.13*std::sin(sec*5);
-            q.legFL.z=24;q.legFR.z=22;
-            q.tail.lift=.12;q.tail.side=.95;q.tail.curlSide=1.4;
-            const double sc=f.scale;
-            // Reserve the silhouette, including the tucked tail.
-            const bool horizontal=std::fabs(edge)==PI*.5;
-            const double mx=(horizontal?68:42)*sc;
-            const double top=(edge==PI?96:80)*sc;
-            const double bottom=(edge==0?24:27)*sc;
-            double ax=bounded(f.hotX,mx,w-mx);
-            double ay=bounded(f.hotY+20*sc,top,h-bottom);
-            if(edge==-PI*.5)ax=bounded(mx,mx,w-mx);
-            if(edge==PI*.5)ax=bounded(w-mx,mx,w-mx);
-            if(edge==PI)ay=bounded(top,top,h-bottom);
-            if(edge==0)ay=bounded(h-bottom,top,h-bottom);
-            f.x=bounded(f.x+(ax-f.x)*weight,mx,w-mx);
-            f.y=bounded(f.y+(ay-f.y)*weight,top,h-bottom);
-            f.pose=CatPose::lerp(f.pose,q,weight);
-            peekLast=f;
+            peek.advance(f,now,outer.hold!=EdgeSide::None);
+            if(!peek.active()){current=None;manual=false;done=true;nextIdle=idle+6500;}
             return;
         }
         const double t=elapsed/duration(current);
         if(t>=1){
+            if(holdingAnchor()&&anchorReady){f.x=holdX;f.y=holdY;f.pose=CatPose::rest();f.pose.root.yaw=holdYaw;f.grip={};}
             current=None;manual=false;
             // At most one more action, then return to sleep/deep sleep.
             done=restRounds>=2;
@@ -131,10 +102,12 @@ struct Habits {
         if(holdingAnchor()){
             if(!anchorReady){
                 const double sc=f.scale;
-                holdX=bounded(f.x,76*sc,w-76*sc);holdY=bounded(f.y,101*sc,h-34*sc);
+                // Use the actually displayed anchor, including a cross-screen
+                // pursuit interrupted by a manual action.
+                holdX=shown?shown->x:f.x;holdY=shown?shown->y:f.y;
                 const double dx=f.hotX-holdX,dy=(f.hotY-holdY)/CatRig::SE;
                 holdYaw=(std::hypot(dx,dy)>1.)?std::atan2(dx,dy):f.pose.root.yaw;
-                anchorReady=true;
+                holdEntry=shown?shown->pose:f.pose;anchorReady=true;
             }
             f.x=holdX;f.y=holdY; // keep the paws planted while the mouse moves
         }
@@ -221,6 +194,10 @@ struct Habits {
             q.tail.curlSide=-1.7+.60*tip;
             q.tail.lift=.12+.12*std::fabs(swish);
             q.earR.splay=.11*wave;q.earL.pitch=-.08*wave;
+        }
+        if(holdingAnchor()){
+            auto idlePose=CatPose::rest();idlePose.root.yaw=holdYaw;
+            f.pose=CatPose::lerp(holdEntry,idlePose,e(elapsed/350.));
         }
         f.pose=CatPose::lerp(f.pose,q,weight);
     }

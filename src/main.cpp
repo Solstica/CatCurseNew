@@ -17,6 +17,7 @@
 #include "cat_controller.h"
 #include "habits.h"
 #include "perch.h"
+#include "return_follow.h"
 #include "ime_candidates_win.h"
 #include "frame_pacing.h"
 #include "scene_render.h"
@@ -520,6 +521,37 @@ struct App {
     cat::SceneRenderer scene;
     winreact::DesktopWatch watch;
     cat::WindowReaction reaction;
+    cat::ReturnFollow returning;
+    std::vector<cat::EdgeBox> monitors;
+    UINT queuedPreview=0;
+    static BOOL CALLBACK enumMonitor(HMONITOR mon,HDC, LPRECT,LPARAM lp){
+        auto* out=reinterpret_cast<std::vector<cat::EdgeBox>*>(lp);
+        MONITORINFO mi{sizeof(MONITORINFO)};
+        if(GetMonitorInfoW(mon,&mi))out->push_back({double(mi.rcMonitor.left),double(mi.rcMonitor.top),double(mi.rcMonitor.right),double(mi.rcMonitor.bottom)});
+        return TRUE;
+    }
+    void refreshMonitors(){
+        monitors.clear();EnumDisplayMonitors(nullptr,nullptr,enumMonitor,reinterpret_cast<LPARAM>(&monitors));
+    }
+    cat::EdgeBox currentEdgeBox()const{
+        return {double(monRect.left),double(monRect.top),double(monRect.right),double(monRect.bottom)};
+    }
+    cat::EdgeInput outerEdgeInput(const cat::Pounce::Frame& f)const{
+        const double x=hasLatestPointer?latestPointer.x:monRect.left+dpiScale*f.hotX;
+        const double y=hasLatestPointer?latestPointer.y:monRect.top+dpiScale*f.hotY;
+        if(featureTest)return cat::OuterEdges::at(currentEdgeBox(),x,y,dpiScale,{},habits.peek.side);
+        return cat::OuterEdges::at(currentEdgeBox(),x,y,dpiScale,monitors,habits.peek.side);
+    }
+    cat::EdgeSide previewEdgeFor(const cat::Pounce::Frame& f)const{
+        const double x=hasLatestPointer?latestPointer.x:monRect.left+dpiScale*f.hotX;
+        const double y=hasLatestPointer?latestPointer.y:monRect.top+dpiScale*f.hotY;
+        if(featureTest)return cat::OuterEdges::choose(currentEdgeBox(),x,y,1e30,{});
+        return cat::OuterEdges::choose(currentEdgeBox(),x,y,1e30,monitors);
+    }
+    POINT latestPointer{};bool hasLatestPointer=false;
+    void currentPointer(double& x,double& y) const{
+        if(hasLatestPointer){x=(latestPointer.x-monRect.left)/dpiScale;y=(latestPointer.y-monRect.top)/dpiScale;}
+    }
     bool reactToWindows=true, hasNotice=false;
     winreact::Notice queued{}, mostRecent{};
     double latestStart=-10000.;
@@ -528,17 +560,20 @@ struct App {
         if(reactToWindows&&!suspended&&!selfTest&&!closing)watch.start();
         else {watch.stop();hasNotice=false;}
     }
-    void cancelReaction(double now,double px,double py){
+    void cancelReaction(double now,double px,double py,bool walkBack=false){
         if(!reaction.active())return;
-        reaction.cancel();handBack(hunt.last,px,py,now);lastMoveMs=now;
+        reaction.cancel();
+        if(walkBack)beginReturn(hunt.last,px,py,now);else handBack(hunt.last,px,py,now);
+        lastMoveMs=now;
     }
     bool launchReaction(cat::ReactionKind kind,double now,double tx,double ty,bool manual){
-        if(suspended||closing||!ctrl||!drawn||hunt.busy()||dragging||hasOrigin||yarnActive)return false;
+        if(suspended||closing||!ctrl||!drawn||hunt.busy()||dragging||hasOrigin||yarnActive||habits.edgeActive())return false;
         if(!manual && (inTrayMenu||hole.busy()||perch.active||habits.manual))return false;
-        const double px=hunt.last.hotX,py=hunt.last.hotY;
+        double px=hunt.last.hotX,py=hunt.last.hotY;currentPointer(px,py);
+        interruptReturn(now,px,py);
         if(manual)interruptTrip(now,px,py);
         if(perch.active){handBack(hunt.last,px,py,now);perch={};}
-        if(habits.holdingAnchor())handBack(hunt.last,px,py,now);
+        if(habits.holdingAnchor()||habits.current==cat::Habits::Peek)handBack(hunt.last,px,py,now);
         if(reaction.active())cancelReaction(now,px,py);
         habits.interrupt();habits.clicks=0;reaction.start(kind,hunt.last,now,tx,ty,viewW,viewH);
         lastMoveMs=latestStart=now;wake();return true;
@@ -556,7 +591,10 @@ struct App {
     }
     void reactIfReady(double now){
         if(!hasNotice)return;
+        // The special edge scene intentionally hides the cat. Let its
+        // actual inward return complete before triggering other visual actions.
         if(!reactToWindows||suspended||closing||GetTickCount64()-queued.at>1000){hasNotice=false;return;}
+        if(habits.edgeActive())return;
         if(hasOrigin||dragging||yarnActive||hunt.busy()||inTrayMenu)return;
         const auto n=queued;
         auto kind=n.kind==winreact::Event::Close?cat::ReactionKind::Hiss:
@@ -597,17 +635,16 @@ struct App {
         return msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL;
     }
     void checkRime(double now){
-        if(reaction.active()||!followRime||suspended||closing||(selfTest&&!featureTest)||!drawn||!ctrl||
-           hole.busy()||hunt.busy()||dragging||hasOrigin||yarnActive||habits.manual||
-           (!perch.active&&now-lastMoveMs<360)||now<nextRime)return;
+        if(habits.edgeActive()||reaction.active()||!followRime||suspended||closing||(selfTest&&!featureTest)||!drawn||!ctrl||
+           hole.busy()||hunt.busy()||dragging||hasOrigin||yarnActive||habits.manual||now<nextRime)return;
         nextRime=now+(perch.active?80:160);
-        auto visit=[&](const RECT& r){
+        auto visit=[&](const RECT& r,bool native=false){
             MONITORINFO mi{sizeof(MONITORINFO)};
             if(!GetMonitorInfoW(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST),&mi))return false;
             const RECT& m=mi.rcMonitor;
             double px=0,py=0;
-            if(!cat::Perch::target(r.left,r.top,r.right,r.bottom,m.left,m.top,m.right,m.bottom,dpiScale*sizeVal/100.,px,py))return false;
-            if(!perch.active){habits.interrupt();habits.done=true;}
+            if(!cat::Perch::target(r.left,r.top,r.right,r.bottom,m.left,m.top,m.right,m.bottom,dpiScale*sizeVal/100.,px,py,native?32.:54.))return false;
+            if(!perch.active){interruptReturn(now,hunt.last.hotX,hunt.last.hotY);habits.interrupt();habits.done=true;}
             perch.visit(now,hunt.last.x,hunt.last.y,(px-monRect.left)/dpiScale,(py-monRect.top)/dpiScale);
             // The first transition must capture the actual visible pose,
             // not an idle controller that has already advanced off-screen.
@@ -617,7 +654,8 @@ struct App {
             return true;
         };
         HWND panel=nullptr;
-        for(int i=0;i<8;i++){
+        const bool allowRime=perch.active||returning.active||now-lastMoveMs>=360.;
+        for(int i=0;allowRime&&i<8;i++){
             panel=FindWindowExW(nullptr,panel,featureTest?L"CatCursorV8TestPanel":L"WeaselPanel",nullptr);
             if(!panel)break;
             RECT r{};
@@ -627,7 +665,7 @@ struct App {
         RECT r{};
         // Non-blocking snapshot of trusted host's standard candidate element;
         // never query its displayed candidates, keyboard events, or text.
-        if(!featureTest&&nativeIme.sample(r)&&visit(r))return;
+        if(!featureTest&&nativeIme.sample(r)&&visit(r,true))return;
         if(perch.active&&!perch.returning&&now-perch.seen>520){
             imeRectValid=false;perch.leave(now);wake();
         }
@@ -933,39 +971,59 @@ struct App {
         sharedScratch.shrinkTo(physCat, physCat);
     }
 
-    void updateMonitorFor(POINT pt) {
+    void updateMonitorFor(POINT pt,double tick=0.,bool force=false) {
         HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        if (mon == curMon && curMon != nullptr) return;
+        if (!force && mon == curMon && curMon != nullptr) return;
+        const bool hadMonitor=curMon!=nullptr;
         const RECT oldRect=monRect;const double oldDpi=dpiScale;
-        bool rebasePerch=curMon&&perch.active,transferTrip=curMon&&hole.busy();
-        if(curMon&&reaction.active()){
-            // The follower belongs to the pointer monitor. A monitor crossing
-            // never reinterprets the old physical anchor in new DPI units.
-            reaction.cancel();hasNotice=false;ctrl.reset();hasPrevPt=false;
-        }
-        if(curMon&&habits.current==cat::Habits::Peek)habits.interrupt();
+        const bool transferTrip=hadMonitor&&hole.busy();
+        const bool edgeWasActive=hadMonitor&&habits.edgeActive();
+        const bool cancelOverlay=hadMonitor&&!edgeWasActive&&(reaction.active()||habits.holdingAnchor());
         curMon = mon;
-        MONITORINFO mi{};
-        mi.cbSize = sizeof(mi);
-        if (GetMonitorInfoW(mon, &mi)) {
-            monRect = mi.rcMonitor;
-        } else {
-            monRect = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        MONITORINFO mi{};mi.cbSize = sizeof(mi);
+        if(GetMonitorInfoW(mon,&mi))monRect=mi.rcMonitor;
+        else monRect={0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN)};
+        dpiScale=getMonitorDpiScale(mon);monHz=getMonitorRefreshHz(mon);
+        viewW=double(monRect.right-monRect.left)/dpiScale;
+        viewH=double(monRect.bottom-monRect.top)/dpiScale;
+        refreshMonitors();
+        if(force&&hadMonitor&&EqualRect(&oldRect,&monRect)&&oldDpi==dpiScale)return;
+        const double t=tick>0.?tick:nowMs();
+        const double x=(pt.x-monRect.left)/dpiScale,y=(pt.y-monRect.top)/dpiScale;
+        if(hadMonitor&&oldDpi>0&&dpiScale>0){
+            auto rx=[&](double x){return (oldRect.left+oldDpi*x-monRect.left)/dpiScale;};
+            auto ry=[&](double y){return (oldRect.top+oldDpi*y-monRect.top)/dpiScale;};
+            if(ctrl)ctrl->rebase(oldRect.left,oldRect.top,oldDpi,monRect.left,monRect.top,dpiScale);
+            perch.rebase(oldRect.left,oldRect.top,oldDpi,monRect.left,monRect.top,dpiScale);
+            returning.rebase(oldRect.left,oldRect.top,oldDpi,monRect.left,monRect.top,dpiScale);
+            if(edgeWasActive){
+                bool oldExists=std::any_of(monitors.begin(),monitors.end(),[&](const cat::EdgeBox& m){
+                    return m.l==oldRect.left&&m.t==oldRect.top&&m.r==oldRect.right&&m.b==oldRect.bottom;});
+                habits.peek.rebase(oldRect.left,oldRect.top,oldDpi,monRect.left,monRect.top,dpiScale,viewW,viewH,x,y,t,oldExists);
+            }
+            if(drawn){
+                hunt.last.x=rx(hunt.last.x);hunt.last.y=ry(hunt.last.y);
+                hunt.last.hotX=rx(hunt.last.hotX);hunt.last.hotY=ry(hunt.last.hotY);
+                if(hunt.last.grip.valid){hunt.last.grip.x=rx(hunt.last.grip.x);hunt.last.grip.y=ry(hunt.last.grip.y);}
+            }
+            if(yarnActive){
+                // Physical ball and trailing string also stay where drawn.
+                const double x=rx(yarn.x),z=ry(yarn.z*cat::YarnBall::SE)/cat::YarnBall::SE;
+                for(auto& n:yarn.tail){n.x=rx(n.x);n.z=ry(n.z*cat::YarnBall::SE)/cat::YarnBall::SE;}
+                yarn.vx*=oldDpi/dpiScale;yarn.vz*=oldDpi/dpiScale;
+                yarn.setBounds(0.,viewW,0.,viewH,sizeVal/100.,false);yarn.x=x;yarn.z=z;
+            }
         }
-        dpiScale = getMonitorDpiScale(mon);
-        if(rebasePerch)perch.rebase(oldRect.left,oldRect.top,oldDpi,monRect.left,monRect.top,dpiScale);
-        monHz = getMonitorRefreshHz(mon);
-        viewW = static_cast<double>(monRect.right - monRect.left) / dpiScale;
-        viewH = static_cast<double>(monRect.bottom - monRect.top) / dpiScale;
-        updateSpriteSizes();
-        if (ctrl) ctrl->setBounds(viewW, viewH);
-        if(transferTrip){ // during flight, fall into the new monitor; before the fall, discard the old portal
-            double t=nowMs(),x=(pt.x-monRect.left)/dpiScale,y=(pt.y-monRect.top)/dpiScale;
+        updateSpriteSizes();if(ctrl)ctrl->setBounds(viewW,viewH);
+        if(transferTrip){ // existing deliberately discontinuous hole gag cross-screen behavior
             hole.monitorChanged(t);
             if(!hole.busy()&&ctrl){ctrl=std::make_unique<cat::CatController>(x,y,sizeVal/100.,false);
                 ctrl->setBounds(viewW,viewH);ctrl->pointerMove(x,y,t);hunt.last=ctrl->update(.001,t);scene.release();}
+        }else if(cancelOverlay&&drawn&&ctrl){
+            reaction.cancel();hasNotice=false;habits.interrupt();
+            beginReturn(hunt.last,x,y,t);
         }
-        if (yarnActive) yarn.setBounds(0.0, viewW, 0.0, viewH, sizeVal / 100.0, false);
+        if(yarnActive&&!hadMonitor)yarn.setBounds(0.,viewW,0.,viewH,sizeVal/100.,false);
     }
 
     void ensureController(double dipX, double dipY, double now) {
@@ -977,9 +1035,18 @@ struct App {
     }
 
     void handBack(const cat::Pounce::Frame& shown,double x,double y,double now){
-        // The sleeping/hidden base controller can be far from the displayed ground anchor.
+        // A new controller starts at the ACTUAL displayed frame, not under
+        // the mouse or at the hidden controller's pose.
+        x=std::clamp(x,0.,viewW);y=std::clamp(y,0.,viewH);
         ctrl=std::make_unique<cat::CatController>(x,y,sizeVal/100.,false);
-        ctrl->setBounds(viewW,viewH);ctrl->land(shown.x,shown.y,shown.pose.root.yaw);ctrl->pointerMove(x,y,now);
+        ctrl->setBounds(viewW,viewH);ctrl->adoptDisplayed(shown,now);ctrl->pointerMove(x,y,now);
+    }
+    void beginReturn(const cat::Pounce::Frame& shown,double x,double y,double now){
+        handBack(shown,x,y,now);returning.start(shown,now);lastMoveMs=now;habits.interrupt();wake();
+    }
+    void interruptReturn(double now,double x,double y){
+        if(!returning.active)return;
+        returning.cancel();handBack(hunt.last,x,y,now);lastMoveMs=now;
     }
     void interruptTrip(double now,double hx,double hy){
         if(!hole.busy())return;
@@ -990,6 +1057,7 @@ struct App {
     }
     bool startPreview(UINT id,double now){
         if(suspended||closing||!ctrl||!drawn||hunt.busy()||dragging||hasOrigin||yarnActive)return false;
+        if(habits.edgeActive()){queuedPreview=id;habits.peek.returnSoon=true;wake();return true;}
         if(id>=IDM_HISS&&id<=IDM_CURIOUS){
             auto k=id==IDM_HISS?cat::ReactionKind::Hiss:id==IDM_CONFUSED?cat::ReactionKind::Confused:cat::ReactionKind::Curious;
             double tx=hunt.last.hotX,ty=hunt.last.hotY;
@@ -998,8 +1066,9 @@ struct App {
         }
         cancelReaction(now,hunt.last.hotX,hunt.last.hotY);
         if(id!=IDM_HOLE_PREVIEW && (id<=IDM_HABIT_BASE||id>IDM_HABIT_BASE+cat::Habits::BackSit))return false;
-        double x=hunt.last.hotX,y=hunt.last.hotY;
-        if(habits.holdingAnchor())handBack(hunt.last,x,y,now);
+        double x=hunt.last.hotX,y=hunt.last.hotY;currentPointer(x,y);
+        interruptReturn(now,x,y);
+        if(habits.holdingAnchor()||habits.current==cat::Habits::Peek)handBack(hunt.last,x,y,now);
         interruptTrip(now,x,y);
         if(perch.active){handBack(hunt.last,x,y,now);perch={};}
         habits.interrupt();lastMoveMs=now;
@@ -1033,7 +1102,7 @@ struct App {
         if (!dragging) return;
         dragging = false;
         applyCursor(false);
-        updateMonitorFor(pt);
+        updateMonitorFor(pt,now);
         double dipX = (pt.x - monRect.left) / dpiScale;
         double dipY = (pt.y - monRect.top) / dpiScale;
         ensureController(dipX, dipY, now);
@@ -1049,15 +1118,17 @@ struct App {
             woke = true;
             // Feed scalar button facts only; all UIA work lives on its own MTA.
             watch.input(ev.msg,ev.pt,dpiScale);
+            if(habits.edgeActive())continue; // hidden edge has priority; OS input passes through
             if(inputOnCandidate(ev.msg,ev.pt,now))continue;
             // Discard competing animation requests, never the underlying OS input.
             if(hunt.ignoreMouseAnimation(ev.msg==WM_RBUTTONUP)) continue;
-            if(!hunt.busy())updateMonitorFor(ev.pt);
+            if(!hunt.busy())updateMonitorFor(ev.pt,now);
             double dipX = (ev.pt.x - monRect.left) / dpiScale;
             double dipY = (ev.pt.y - monRect.top) / dpiScale;
             ensureController(dipX, dipY, now);
             lastMoveMs = now;
-            if(habits.holdingAnchor())handBack(hunt.last,dipX,dipY,now);
+            interruptReturn(now,dipX,dipY);
+            if(habits.holdingAnchor()||habits.current==cat::Habits::Peek)handBack(hunt.last,dipX,dipY,now);
             if(reaction.active()&&(ev.msg==WM_LBUTTONDOWN||ev.msg==WM_RBUTTONDOWN||ev.msg==WM_MBUTTONDOWN||ev.msg==WM_MOUSEWHEEL||ev.msg==WM_MOUSEHWHEEL))
                 cancelReaction(now,dipX,dipY);
             interruptTrip(now,dipX,dipY); // buttons take priority; unclicked motion never cancels the falling cat
@@ -1089,6 +1160,7 @@ struct App {
                     break;
                 case WM_RBUTTONUP:
                     if(hunt.up(dipX,dipY,now)){
+                        handBack(hunt.last,dipX,dipY,now);
                         ctrl->press(cat::PawSide::Right,dipX,dipY,now);
                         hasPrevPt=false;
                     }
@@ -1110,11 +1182,12 @@ struct App {
     }
 
     void pollPointer(POINT pt, double now) {
+        latestPointer=pt;hasLatestPointer=true;
         if(hunt.busy()){
             double x=(pt.x-monRect.left)/dpiScale,y=(pt.y-monRect.top)/dpiScale;
             hunt.move(x,y,now);
             if(hunt.held() && GetAsyncKeyState(VK_RBUTTON)>=0 && now-hunt.start>60){
-                if(hunt.up(x,y,now))ctrl->press(cat::PawSide::Right,x,y,now);
+                if(hunt.up(x,y,now)){handBack(hunt.last,x,y,now);ctrl->press(cat::PawSide::Right,x,y,now);}
             }
             hasPrevPt=false;lastMoveMs=now;
             return;
@@ -1129,7 +1202,7 @@ struct App {
                     habits.clicks=0;
                     dragging = true;
                     if (drawn) applyCursor(true);
-                    updateMonitorFor(pt);
+                    updateMonitorFor(pt,now);
                     double dipX = (pt.x - monRect.left) / dpiScale;
                     double dipY = (pt.y - monRect.top) / dpiScale;
                     ensureController(dipX, dipY, now);
@@ -1144,7 +1217,7 @@ struct App {
             // Unclicked pointer motion does not end composition/perching.
             // On a real exit it continuously redirects the ground walk.
             lastMoveMs = now;
-            updateMonitorFor(pt);
+            updateMonitorFor(pt,now);
             double dipX = (pt.x - monRect.left) / dpiScale;
             double dipY = (pt.y - monRect.top) / dpiScale;
             ensureController(dipX, dipY, now);
@@ -1186,7 +1259,7 @@ struct App {
         reactIfReady(now);
         checkRime(now);
         if(reaction.active()){
-            if(!reaction.animate(p,now)){handBack(p,p.hotX,p.hotY,now);lastMoveMs=now;}
+            if(!reaction.animate(p,now)){currentPointer(p.hotX,p.hotY);beginReturn(p,p.hotX,p.hotY,now);}
         }else if(perch.active){
             perch.animate(p,now,dt,viewW,viewH);
             if(!perch.active){
@@ -1194,8 +1267,16 @@ struct App {
                 // sleeping controller that may have idled behind the overlay.
                 handBack(p,p.hotX,p.hotY,now);lastMoveMs=now;habits.interrupt();
             }
+        }else if(returning.active&&!hunting){
+            currentPointer(p.hotX,p.hotY);
+            returning.animate(p,now,dt,viewW,viewH);lastMoveMs=now;
+            if(!returning.active)handBack(p,p.hotX,p.hotY,now);
         }
         else if(!hunting&&!hasOrigin&&!yarnActive&&!dragging&&(!selfTest||featureTest)){
+            // A stationary mouse does not equal a stationary cat. Do not start
+            // an idle action or new random hole while it is still running.
+            const double gap=std::hypot((p.hotX-p.x)/p.scale,(p.hotY-p.y)/(p.scale*cat::CatRig::SE));
+            if(gap>cat::ReturnFollow::reach+12.&&habits.current==cat::Habits::None&&!hole.busy())lastMoveMs=now;
             double idle=now-lastMoveMs;
             if(randomTrips&&!hole.busy()&&habits.current==cat::Habits::None&&cat::Habits::edgeDistance(p,viewW,viewH)>12.)
                 hole.maybeStart(p,now,idle,viewW,viewH);
@@ -1203,26 +1284,42 @@ struct App {
                 hole.animate(p,now,dt,viewW,viewH);
                 if(!hole.busy()){handBack(p,p.hotX,p.hotY,now);lastMoveMs=now;habits.interrupt();scene.release();}
             }else {
-                bool held=habits.holdingAnchor();
-                habits.animate(p,now,idle,viewW,viewH);
-                if(held && habits.current==cat::Habits::None){
-                    // The mouse may be far from the seated preview. Walk from its
-                    // visible spot instead of jumping to the hidden base controller.
-                    p.x=hunt.last.x;p.y=hunt.last.y;handBack(p,p.hotX,p.hotY,now);
+                bool held=habits.holdingAnchor(), peeking=habits.current==cat::Habits::Peek;
+                habits.animate(p,now,idle,viewW,viewH,outerEdgeInput(p),&hunt.last,previewEdgeFor(p));
+                if((held||peeking)&&habits.current==cat::Habits::None){
+                    // Both dedicated edge and anchored habit states supply their
+                    // own actual final standing frame. Never use the hidden base.
+                    currentPointer(p.hotX,p.hotY);beginReturn(p,p.hotX,p.hotY,now);
                 }
             }
         }
         hunt.last=p;
         if(hunting && !hunt.busy()){
-            ctrl=std::make_unique<cat::CatController>(hunt.tx,hunt.ty,p.scale,false);
-            ctrl->setBounds(viewW,viewH);
-            ctrl->land(p.x,p.y,hunt.aim);
-            hasPrevPt=false;
+            // Landing target remains the release point. Pursuit uses LIVE
+            // mouse coordinates, even if the pointer moved in the air.
+            currentPointer(p.hotX,p.hotY);hunt.last=p;
+            beginReturn(p,p.hotX,p.hotY,now);hasPrevPt=false;
         }
         updateWandBend(p.hotX, p.hotY, dt, now);
+        if(queuedPreview&&!habits.edgeActive()){
+            const UINT id=queuedPreview;queuedPreview=0;startPreview(id,now);
+        }
+        if(habits.edgeActive()&&habits.peek.hidden()){
+            catWin.hide(false); // genuinely offscreen, no rendered/hidden third-party overlay
+            return;
+        }
 
         // Compute subpixel-exact physical top-left of the size-adaptive DIP cat window
         SpriteBox box = spriteBoxForSize(sizeVal);
+        const bool edgeMode=habits.edgeActive();
+        if(edgeMode){
+            // Rotation may extend toward any side; a centered square avoids
+            // the normal standing sprite's asymmetric top/bottom padding.
+            const double ratio=std::max(1.,p.scale/(sizeVal/100.));
+            box.dipSize*=ratio*1.08;box.anchorX=box.anchorY=box.dipSize*.5;
+        }
+        const int logical=std::max(64,static_cast<int>(std::lround(box.dipSize*dpiScale)));
+        if(surface.logical!=logical)surface.configure(logical);
         double idealX = std::round(p.x) - box.anchorX;
         double idealY = std::round(p.y) - box.anchorY;
         int physX = monRect.left + static_cast<int>(std::lround(idealX * dpiScale));
@@ -1240,11 +1337,16 @@ struct App {
             opts.scale = p.scale;
             opts.coat = coat;
             opts.eyeAlpha=habits.eyeAlpha(now);
-            opts.hideFangs=habits.current==cat::Habits::Yawn;
+            opts.hideFangs=habits.current==cat::Habits::Yawn||
+                (edgeMode&&habits.peek.hideFangs());
             opts.hasView = true;
             opts.view[0] = 0.0; opts.view[1] = 0.0; opts.view[2] = viewW; opts.view[3] = viewH;
             reaction.style(opts,now);
             hunt.wind(ctx,p,now);
+            if(edgeMode&&habits.peek.peeking()){
+                opts.fx=false;opts.shadow=false;
+                ctx.translate(p.x,p.y);ctx.rotate(habits.peek.rotation());ctx.translate(-p.x,-p.y);
+            }
             scene.draw(ctx,rig,p,opts,hole,now);
             ctx.restore();
     
@@ -1252,7 +1354,14 @@ struct App {
             restoreCursor();
             return;
         }
-        const bool shown=catWin.present(physX+surface.offset,physY+surface.offset,255,hole.busy()?&monRect:nullptr);
+        RECT edgeClip{};const RECT* clip=hole.busy()?&monRect:nullptr;
+        if(edgeMode){
+            const auto& b=habits.peek.clip;
+            edgeClip={LONG(std::lround(monRect.left+b.l*dpiScale)),LONG(std::lround(monRect.top+b.t*dpiScale)),
+                      LONG(std::lround(monRect.left+b.r*dpiScale)),LONG(std::lround(monRect.top+b.b*dpiScale))};
+            clip=&edgeClip; // Never expose an off-edge body on a second display.
+        }
+        const bool shown=catWin.present(physX+surface.offset,physY+surface.offset,255,clip);
         if(featureTest){if(shown)++presents;else ++presentErrors;}
 
         // Yarn ball window (only allocated & shown while dragging or fading out)
@@ -1329,7 +1438,7 @@ struct App {
         {int next=habits.next;habits={};habits.next=next;}
         hole.cancel(nowMs());scene.release();
         suspended = wantSuspend;
-        reaction.cancel();hasNotice=false;setupWatch();syncImeTimer();
+        reaction.cancel();returning.cancel();queuedPreview=0;hasNotice=false;hasLatestPointer=false;setupWatch();syncImeTimer();
         hunt.phase=cat::Pounce::Free;
         dragging = false;
         hasOrigin = hasPrevPt = false;
@@ -1393,8 +1502,13 @@ struct App {
             }
             targetHz=perch.wantsActiveFrames(now)?activeHz:std::min(12,activeHz);
         }
-        if(reaction.active()||hasNotice)targetHz=activeHz;
-        if(!perch.active && !hole.busy() && !hunt.busy() && !reaction.active() && !hasNotice && deepSleep && targetHz==12 && now-lastMoveMs>=45000 && !dragging && !hasOrigin){
+        if(habits.edgeActive()&&habits.peek.settled()&&mouseHook){
+            CancelWaitableTimer(waitTimer);lastTargetHz_=0;
+            sharedScratch=cat::RasterScratch{};rig.releaseGrid();
+            updateTrayTip(L"猫猫光标 · 躲在屏幕外");return;
+        }
+        if(reaction.active()||returning.active||hasNotice)targetHz=activeHz;
+        if(!returning.active && !perch.active && !hole.busy() && !hunt.busy() && !reaction.active() && !hasNotice && deepSleep && targetHz==12 && now-lastMoveMs>=45000 && !dragging && !hasOrigin){
             CancelWaitableTimer(waitTimer);
             lastTargetHz_=0;
             // The layered window keeps its last bitmap. All scratch is rebuilt on next draw.
@@ -1488,13 +1602,16 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return 0;
+        case WM_DISPLAYCHANGE:
+            if(g_app){POINT pt{};if(GetCursorPos(&pt)){g_app->updateMonitorFor(pt,nowMs(),true);g_app->wake();}}
+            return 0;
         case WM_COMMAND:
             if (g_app) {
                 bool redrawNow = false;
                 switch (LOWORD(wp)) {
                     case IDM_REACTIONS:
                         g_app->reactToWindows=!g_app->reactToWindows;
-                        if(!g_app->reactToWindows)g_app->cancelReaction(nowMs(),g_app->hunt.last.hotX,g_app->hunt.last.hotY);
+                        if(!g_app->reactToWindows)g_app->cancelReaction(nowMs(),g_app->hunt.last.hotX,g_app->hunt.last.hotY,true);
                         g_app->setupWatch();g_app->savePrefs();redrawNow=true;break;
                     case IDM_HISS:case IDM_CONFUSED:case IDM_CURIOUS:
                         redrawNow=g_app->startPreview(LOWORD(wp),nowMs());break;
@@ -1840,6 +1957,7 @@ int runSelfTest(HINSTANCE hInst) {
 }
 
 #include "feature_test.inc"
+#include "motion_check.inc"
 #include "window_check.inc"
 
 int runBench(HINSTANCE hInst, int seconds) {
@@ -1938,6 +2056,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     }
     if(argc>=2 && wcscmp(argv[1],L"--v9-fixture")==0){freeArgs();return v9Fixture(hInst);}
     if(argc>=2 && wcscmp(argv[1],L"--v9-test")==0){freeArgs();return runV9Check(hInst);}
+    if(argc>=2 && wcscmp(argv[1],L"--ime-diagnostic")==0){freeArgs();return catime::runDiagnostic(getExeDir()+L"\\ime-diagnostic.log");}
+    if(argc>=2 && wcscmp(argv[1],L"--v101-test")==0){freeArgs();return runMotionContinuityCheck(hInst);}
     if(argc>=2 && wcscmp(argv[1],L"--v8-test")==0){freeArgs();return runFeatureTest(hInst);}
     if (argc >= 2 && wcscmp(argv[1], L"--self-test") == 0) {
         freeArgs();

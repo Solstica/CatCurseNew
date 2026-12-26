@@ -4,10 +4,13 @@
 using namespace cat;
 int main(){
     double x,y;
-    assert(Perch::target(200,220,640,265,0,0,800,600,1,x,y)&&y<220);
+    assert(Perch::target(200,220,640,265,0,0,800,600,1,x,y)&&y<220&&x>640);
     assert(Perch::target(0,18,250,80,0,0,800,600,1,x,y)&&y>80&&x>=60);
     assert(Perch::target(-1250,220,-930,320,-1366,0,0,768,1,x,y)&&x<0);
+    assert(Perch::target(600,220,795,265,0,0,800,600,1,x,y)&&x==740&&y<220);
+    assert(Perch::target(10,80,155,105,-200,0,800,600,1.5,x,y)&&x>155&&x<=710&&y>105);
     assert(!Perch::target(20,20,50,50,0,0,800,600,1,x,y));
+    assert(Perch::target(150,230,193,265,0,0,800,600,1,x,y,32.)&&y<230&&x>193);
     assert(!Perch::target(0,0,800,600,0,0,800,600,1,x,y));
     Perch p;Pounce::Frame f;f.x=100;f.y=150;f.scale=1;
     p.visit(0,100,150,400,210);

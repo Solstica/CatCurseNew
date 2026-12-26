@@ -12,10 +12,13 @@ struct Perch {
     bool landingReady=false,walking=false;
     double landX=0,landY=0,walkStarted=0,stride=0,walkYaw=0,settlingSince=-1;
     CatPose launchPose{},screenPose{};
-    static bool target(double l,double t,double r,double b,double ml,double mt,double mr,double mb,double scale,double& px,double& py){
+    static bool target(double l,double t,double r,double b,double ml,double mt,double mr,double mb,double scale,double& px,double& py,double minimumWidth=54.){
         double half=60*scale,high=98*scale;
-        if(mr-ml<2*half||r-l<54||b-t<14||r<=ml||l>=mr||t>=mb||b<=mt)return false;
-        px=std::clamp(l+std::min((r-l)*.5,half),ml+half,mr-half);
+        if(mr-ml<2*half||r-l<minimumWidth||b-t<14||r<=ml||l>=mr||t>=mb||b<=mt)return false;
+        // Sit near the list's right edge, a few pixels beyond it if
+        // the monitor permits. If it doesn't, use the rightmost safe anchor.
+        const double desired=r+std::min(10.*scale,(r-l)*.1);
+        px=std::clamp(desired,ml+half,mr-half);
         if(t-mt>high+12*scale)py=t-12*scale;
         else if(mb-b>high+12*scale)py=b+high;
         else return false;

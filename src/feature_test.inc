@@ -23,15 +23,22 @@ int runFeatureTest(HINSTANCE hInst){
     for(UINT id=1101;id<=1109;++id){
         if(!a.startPreview(id,t)){++errors;continue;}
         for(int i=0;i<34;++i)step();
-        if(a.habits.current==cat::Habits::Action(id-1100)&&visible()>100)++previews;else ++errors;
+        if(a.habits.current==cat::Habits::Action(id-1100)&&(id==1104?a.habits.edgeActive():visible()>100))++previews;else ++errors;
+        if(a.habits.edgeActive()) {
+            a.habits.peek.returnSoon=true;for(int j=0;j<80&&a.habits.edgeActive();++j)step();
+        }
     }
     const POINT edgesToTry[]={{m.left,my},{m.right-1,my},{mx,m.top},{mx,m.bottom-1}};
+    unsigned externalEdges=0;
     for(auto e:edgesToTry){
         a.habits.interrupt();pt={mx,my};step();pt=e;step();
-        for(int i=0;i<70;++i)step();
-        if(a.habits.current==cat::Habits::Peek&&visible()>100)++edges;else ++errors;
+        if(a.outerEdgeInput(a.hunt.last).entry==cat::EdgeSide::None)continue;
+        ++externalEdges;
+        for(int i=0;i<720&&!a.habits.peek.settled();++i)step();
+        if(a.habits.edgeActive()&&a.habits.peek.settled())++edges;else ++errors;
+        pt={mx,my};for(int i=0;i<85&&a.habits.edgeActive();++i)step();
     }
-    pt={mx,my};for(int i=0;i<30;++i)step();
+    pt={mx,my};for(int i=0;i<85&&a.habits.edgeActive();++i)step();
     if(a.habits.current==cat::Habits::Peek)++errors;
     WNDCLASSW wc{};wc.lpfnWndProc=spriteWndProc;wc.hInstance=hInst;
     wc.lpszClassName=L"CatCursorV8TestPanel";RegisterClassW(&wc);
@@ -65,7 +72,7 @@ int runFeatureTest(HINSTANCE hInst){
     if(!interrupted||a.presents<100||a.presentErrors)++errors;
     std::ofstream log(std::filesystem::path{getExeDir()+L"\\v8-test.log"},std::ios::trunc);
     log<<"status="<<(errors?"FAIL":"PASS")<<" errors="<<errors<<" previews="<<previews<<"/9 edges="<<edges
-       <<"/4 synthetic_perch_arrive="<<arrived<<" return="<<returned<<" hole_phase_mask="<<phases
+       <<"/"<<externalEdges<<" synthetic_outer_edges synthetic_perch_arrive="<<arrived<<" return="<<returned<<" hole_phase_mask="<<phases
        <<" falling_frames="<<airFrames<<" x_travel="<<most-least<<" handoff="<<handoff
        <<" click_preempts="<<interrupted<<" presented="<<a.presents<<" present_errors="<<a.presentErrors<<"\n";
     return errors?4:0;
