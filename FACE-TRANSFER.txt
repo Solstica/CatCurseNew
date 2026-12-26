@@ -1,0 +1,15 @@
+Source transfer notes / V9.2
+Body baseline: CatCursor-Lite-v9-win64-UIA.zip
+Face donor: CatCursor-Lite-v9-win64(1).zip (the actual GIF2 preview)
+Donor source: src/reaction_anim.h, ReactionAnim::defensive, arch, hiss and options.
+Donor source: src/cat_rig.h, drawHissAir and drawFace.
+Only face channel time mapped 1550 to 1650 ms and local head yaw compensated
+for original body heading. No custom reshaping or replacement of donor face.
+Existing body hackles, legs, tail, torso/translation and all window events
+kept from first V9. Face arch and original body fur amplitude are independent.
+Actual render checks: window_reaction_test.cpp.
+Optional trace: body_pose_test.cpp; compile against both original and final
+src/ directories and compare stdout. Hiss trace excludes only face fields
+(head yaw/pitch/roll; ears; eyes; mouth), prints original piloerection amount.
+Other action traces include every pose field. Result: all 1136 rows matched.
+Windows actual browser/desktop behavior remains untested.

@@ -1,0 +1,68 @@
+# Runtime files generated next to CatCursor.exe
+/preferences.txt
+/bench.log
+/v*-test.log
+/*-test.log
+
+# MSVC, Zig, and local build products
+/build/
+/out/
+/dist/
+/obj/
+/bin/
+/zig-cache/
+/.zig-cache/
+/zig-out/
+/zigcache/
+/.venv/
+/venv/
+/.vs/
+*.user
+*.suo
+*.obj
+*.o
+*.res
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.a
+*.dll
+*.exe
+!/CatCursor.exe
+
+# Local regression tools, renders and captures
+/*_test
+/*-test
+/policy_test
+/visual_test
+/body_pose_test
+/perf
+/render-samples/
+/render-cursors/
+*.raw
+
+# Python and editor scratch
+__pycache__/
+*.py[cod]
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local secrets and settings (never publish)
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+auth.json
+credentials.json
+*.log
+
+# Package files are release artifacts, not repo source
+*.zip
+*.7z
+*.tar.gz

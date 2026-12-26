@@ -1,0 +1,26 @@
+﻿CatCursor Lite v10 · 测试记录
+
+基线：提供的 CatCursor-Lite-v8-win64.zip，并非从网上猜测的源码。编译目标 Windows x86-64 GUI；实际工具 Zig 0.14.1 / C++20。识别模块使用只读 WinEvent 和 Windows UI Automation COM 接口。
+
+V10 实际执行（离屏及交叉编译）：
+• perch_return_test：30/60/144 Hz，共382个行走采样；固定落点、落地再走、实时鼠标转向、退场中空中/地面重新出现候选窗的首帧姿态位置连续、跨屏负坐标和 DPI rebase、地面交接。保留 v8_pacing_test 三档刷新率×1000帧回归及候选窗起跳反转。
+• ime_candidate_test：14项宿主路径、CJK布局、准确候选栏 ID、前台、可见性、大小与相交范围策略；Windows x64 编译通过。微软标准参考 https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements 。这不是实际 Windows 微软拼音候选控件树的命中测试。
+• pounce_timing_test：1000个单调、对称的解析进度采样；峰值2.187491倍平均速度，18种尺寸/方向/距离的跳跃检查；释放目标固定、起落速度连续、旧五连击跳不变。
+• 旧版回归：504个窗口反应帧、672个屏幕边缘帧、96次退出、492个洞口/场景逐像素一致、蓄力原测试及候选窗帧调度。
+• 本次重新交叉编译 PE32+ Windows x64 GUI EXE、检查资源与依赖；完整 ZIP SHA-256 清单与 CRC 逐条通过。Windows 真实桌面、输入法、浏览器和帧率尚未运行验证。
+
+V9.2 融合版实测（离屏）：504 个光栅帧全部通过。1136 个时间样本中，哈气除眼、嘴、耳、头部朝向之外的全部姿态通道、位置、原身体炸毛幅度与最初 V9 逐数值完全一致；另两动作全姿态一致。源代码中脸部和哈气气流绘制与指定 GIF2 源码一致（面部强度变量独立于身体炸毛强度）。实际参考 GIF 和融合版同尺寸峰值及连续帧目视确认。
+
+V9 已执行
+• 25 个窗口生命周期 / 标签集合对照：新开、启动基线、最小化前后两次确认不重复、还原、销毁、重复销毁；单标签减少、正常点击或中键对应的几何与 ID、非鼠标结构变更、全空或失败的访问性树、重排、增页、网页内容区域点击、拖动、同数量变更/整栏替换、批量移除等。
+• 504 帧新动作实际光栅测试，检查猫的姿势、动作阶段、三个尺寸和 100/150% DPI 下的输出/裁切一致性，走近方向、两种歪头、先炸毛后哈气、终点交接、鼠标热点保留。预览由同一个 CatRig 逐帧渲染，不是示意图。
+• V8 回归：v8_pacing_test.cpp 的三种调度速率及中途返航；edge_visibility_test.cpp 的 672 个边角样本中主要轮廓完整，96 次退出正常；hole_test.cpp 的洞口与多屏逻辑；scene_render_test.cpp 的 492 个新/旧位图逐像素一致。
+• 检查新生成的 CatCursor.exe 为 PE32+ x86-64 Windows GUI，核对 .rsrc 与系统库导入、压缩包 CRC 和内含清单。没有用旧 EXE 改名。
+
+可独立复跑（以下在源码包根目录；不使用 -DNDEBUG 关闭断言）
+  g++ -Isrc -std=c++20 -O2 window_policy_test.cpp -o policy_test && ./policy_test
+  g++ -Isrc -std=c++20 -O2 window_reaction_test.cpp -o visual_test && ./visual_test
+  其余源文件同理。例如 edge_visibility_test.cpp、scene_render_test.cpp。
+
+尚未实测：真实 Windows 10/11 桌面、实际 Chrome / Edge / Firefox 的无障碍事件差异、小狼毫和系统调度下的真实 FPS。本机自检可以运行 Check-v9.cmd。它用单独临时测试进程产生真实系统窗口事件、再在隔离环境中调用日常程序同一套菜单动作和绘制代码；不操作其他应用或现有标签页。如果自检通过但浏览器标签行为不同，请检查「对窗口操作做反应」是否开启、是否全屏静默，并记录浏览器名称、版本、点击 × / 中键 / 快捷键以及其他两个动作是否正常。普通大小视窗中使用两三个无关紧要的新标签尝试即可。
+
