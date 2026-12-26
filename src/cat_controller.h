@@ -23,7 +23,8 @@ public:
     static constexpr double DV = CatRig::SE;
     static constexpr double FQ = 0.5441628894385094; // pow(sin(22 deg), 0.62)
     static constexpr double HA = -PI * 0.25;
-    static constexpr double MAX_GROUND_SPEED=500.; // model units/s, includes all radial and lateral terms
+    static constexpr double MAX_GROUND_SPEED=500.; // special-action recovery only, model units/s
+    static constexpr double RECOVERY_RELEASE_GAP=30.; // beyond normal paw reach
 
     struct GripOut {
         bool valid = false;
@@ -57,6 +58,9 @@ public:
 
     void land(double sx,double sy,double angle) {
         t_={wq(sx),Bq(sy)}; q_=g_=angle;
+        // A foreground animation has just supplied a ground anchor; protect
+        // at least its first controller frame from the normal fast pull.
+        recovering_=true;
     }
     // Initialize a new controller from the frame that was actually drawn.
     // Keep its root anchor and convert world yaw back into the local clip.
@@ -87,7 +91,8 @@ public:
         RA_.hist.clear();shake_.reset();shakeRes_={};eV_=0.;
         // Do not stretch the feet across two differently scaled displays.
         for(auto& f:feet_)f={};
-        l_.x*=ratio;l_.z*=ratio;w_.v=std::min(w_.v*ratio,MAX_GROUND_SPEED);
+        l_.x*=ratio;l_.z*=ratio;w_.v*=ratio;
+        if(recovering_)w_.v=std::min(w_.v,MAX_GROUND_SPEED);
         if(hasLastOut_){lastOut_.x=px(lastOut_.x);lastOut_.y=py(lastOut_.y);
             lastOut_.hotX=px(lastOut_.hotX);lastOut_.hotY=py(lastOut_.hotY);
             if(lastOut_.grip.valid){lastOut_.grip.x=px(lastOut_.grip.x);lastOut_.grip.y=py(lastOut_.grip.y);}}
@@ -119,7 +124,8 @@ public:
         if(IA_.active)model(IA_.x,IA_.z);
         if(j_.active&&j_.hasH)model(j_.hx,j_.hz);
         for(auto& f:feet_)f={};
-        l_.x*=ratio;l_.z*=ratio;w_.v=std::min(w_.v*ratio,MAX_GROUND_SPEED);
+        l_.x*=ratio;l_.z*=ratio;w_.v*=ratio;
+        if(recovering_)w_.v=std::min(w_.v,MAX_GROUND_SPEED);
         if(hasLastOut_)lastOut_.scale=s;
     }
 
@@ -260,8 +266,9 @@ public:
 
     // Adaptive target frame rate hint: 0=active full refresh, 1=gentle transition (60Hz), 2=calm sit/sleep/idle (30Hz)
     bool sleeping() const { return pA_.name == ClipId::Sleep; }
+    bool recovering() const { return recovering_; }
     int motionTier() const {
-        if(std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)>oA_+12.)return 0;
+        if(recovering_&&std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)>oA_+12.)return 0;
         if ((pA_.name == ClipId::Sleep || pA_.name == ClipId::Sit || (pA_.name == ClipId::Idle && nA_ == ClipId::Idle)) &&
             !j_.active && !mA_.active && !tq_.active && !w_.active && !Z_.active && !dq_.active &&
             std::fabs(V_) < 0.1 && rq_ < 2.0 && lV_ >= bA_.until) {
@@ -291,7 +298,11 @@ public:
         bool D = (U > m);
         // Pointer inactivity alone does not mean the distant cat is idle.
         // Prevent rest/turn-to-sit until its body actually catches up.
-        const bool bodyFar=std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)>oA_+12.;
+        // Native mouse actions (swats, rolls, grab/drop, tricks and meow)
+        // keep their own clips; guard their root motion through recovery.
+        // Ordinary cursor movement NEVER enters this state just by moving far.
+        if(nativeSpecialActive())recovering_=true;
+        const bool bodyFar=recovering_&&std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)>oA_+12.;
         if(bodyFar&&!isTrick(pA_.name)){
             XA_=0.;zA_.reset();
             if(isRestClip(pA_.name)||(pA_.name==ClipId::Wake&&pA_.full))wakeUp(true);
@@ -701,10 +712,23 @@ public:
         }
         lastOut_.away = std::hypot(toScrX(t_.x + oA_ * std::sin(q_)) - RA_.x, toScrY(t_.z + oA_ * std::cos(q_)) - RA_.y);
         hasLastOut_ = true;
+        // Return to the original responsive V10 follow once a protected
+        // frame was rendered and the special action is over, in paw range.
+        // A moving nearby pointer does not need to sit perfectly still.
+        if(recovering_&&!nativeSpecialActive()&&
+            std::hypot(wq(RA_.x)-t_.x,Bq(RA_.y)-t_.z)<=oA_+RECOVERY_RELEASE_GAP){
+            recovering_=false;
+            w_.active=false;w_.v=0.;
+            XA_=0.;Sq_={RA_.x,RA_.y};zA_.reset();
+        }
         return lastOut_;
     }
 
 private:
+    bool nativeSpecialActive() const {
+        return pendingTrick_.has_value()||isTrick(pA_.name)||pA_.name==ClipId::Roll||
+            j_.active||hasQueuedDashPress_||mA_.active||tq_.active||lV_<bA_.until;
+    }
     static constexpr double TUNE_JUMP_PX = 150.0;
     static constexpr double TUNE_WALK_ON = 20.0;
     static constexpr double TUNE_WALK_OFF = 9.0;
@@ -968,7 +992,8 @@ private:
 
     void startDash() {
         double dist = std::hypot(wq(RA_.x) - t_.x, Bq(RA_.y) - t_.z) - oA_;
-        w_ = {true, 0.0, clamp(dist / 0.3, 350.0, MAX_GROUND_SPEED)};
+        w_ = {true, 0.0, recovering_ ? clamp(dist / 0.3, 350.0, MAX_GROUND_SPEED)
+                                         : clamp(dist / 0.3, 500.0, 9000.0)};
     }
 
     void checkShake(double nowMs) {
@@ -1091,13 +1116,17 @@ private:
         } else if (m > oA_) {
             double x = m - oA_, gA;
             if (w_.active) {
-                w_.max = std::min(MAX_GROUND_SPEED,std::max(w_.max, x / 0.35));
+                w_.max = std::max(w_.max, x / 0.35);
+                if(recovering_)w_.max=std::min(w_.max,MAX_GROUND_SPEED);
                 w_.v = std::min({w_.v + w_.max / 0.07 * dt, w_.max, x / 0.055 + 40.0});
                 gA = std::max(0.0, x - w_.v * dt);
                 if (gA < 5.0) w_.active = false;
             } else {
-                // Do not clip the remaining gap to 34 model units: that was a one-frame teleport.
-                gA = x * std::exp(-dt / 0.026);
+                const double eased=x * std::exp(-dt / 0.026);
+                // V10's close cursor-follow uses a short remaining-gap
+                // constraint for responsiveness. Only post-action ground
+                // recovery must avoid that fast positional catch-up.
+                gA = recovering_ ? eased : std::min(eased, 34.0);
             }
             t_.x += S / m * (x - gA);
             t_.z += U / m * (x - gA);
@@ -1136,7 +1165,7 @@ private:
         // terms must remain real ground motion on every substep.
         const double advanceX=t_.x-aA,advanceZ=t_.z-MA;
         const double travel=std::hypot(advanceX,advanceZ),limit=MAX_GROUND_SPEED*dt;
-        if(travel>limit){t_.x=aA+advanceX*limit/travel;t_.z=MA+advanceZ*limit/travel;}
+        if(recovering_&&travel>limit){t_.x=aA+advanceX*limit/travel;t_.z=MA+advanceZ*limit/travel;}
         l_.x = (t_.x - aA) / dt;
         l_.z = (t_.z - MA) / dt;
     }
@@ -1415,6 +1444,7 @@ private:
     std::optional<ClipId> pendingTrick_;
 
     // Root motion
+    bool recovering_=false; // not a general follow-speed cap
     Vec2 t_{0, 0}, l_{0, 0}, C_{0, 0};
     double q_ = HA, V_ = 0.0, r_ = 0.0, g_ = HA;
     struct { bool active = false; double v = 0, max = 0; } w_;

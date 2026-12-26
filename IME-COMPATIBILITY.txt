@@ -1,4 +1,4 @@
-V10.1 Microsoft Pinyin compatibility overlay
+﻿V10.1 Microsoft Pinyin compatibility overlay
 ===========================================
 This compatibility overlay is already integrated in V10.1, including src/ime_candidate_policy.h, src/ime_candidates_win.h, ime_candidate_test.cpp and Check-IME.cmd. No manual file replacement is needed. Keep NativeCandidates::sample(RECT&) and stop() existing signatures.
 
@@ -59,3 +59,12 @@ New behavior:
    based on the optional metadata diagnostics. Do not claim universal fix.
 
 Main integration additionally allows low-rate exact official ID / legacy View discovery when the foreground legacy HKL is non-CJK; the unknown-ID row remains strictly Chinese-layout and caret gated. The optional diagnostic prints the actual HKL category, not a misleading hard language gate. The final Native Perch target accepts smaller trusted widths (32px) while existing WeaselPanel uses 54px. Native detection no longer waits for the unclicked mouse to pause; drag, other priority actions and hidden edge scene still take priority.
+
+V10.2 compatibility notes
+- Trusted native enumeration includes persistent/tiny hosts for semantic UIA probing, never for geometry-only acceptance.
+- Discover trusted TextInputHost / InputApp and named system IME processes (including verified Microsoft package family). Desktop UIA search is process-filtered TreeScope_Children, with only explicit conversion-ID+trusted-PID child trees of trusted frame bridges. Never scan all desktop descendants.
+- Microsoft's documented conversion MenuOpened/MenuClosed and IME native show/hide hints contribute discovery; the current element still needs verified system ownership and current visible geometry.
+- A wide horizontal 927×54 DIP synthetic fixture with seven candidate controls and three trailing navigation buttons checks 100/125/150/200% DPI. Normal trailing aligned small buttons accepted; emoji/clipboard/grid/foreign content, unrelated caret, untrusted process, missing caret and oversized panels rejected.
+- UIA foreground active caret GetCaretRange + GetBoundingRectangles with adjacent local range geometry if empty; no GetText/Name/Value. Compact focused Edit rectangle is only allowed with direct trusted native IME event corroboration. Ref: https://learn.microsoft.com/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationtextpattern2-getcaretrange
+- Diagnostic v3 prints stage counts even if zero, including native HWND, input host counts/category, desktop UIA roots, exact ID found / absent / rejected, Win32 or UIA caret source, row candidate reject and optional menu/hook state. This is opt-in local file and never contains typed text, titles, keys, PIDs, paths, screenshot pixels, or actual candidate text.
+- Real Windows 11 browser candidate tree still needs validation; these additions are not a claim that every Microsoft Pinyin theme works.

@@ -53,5 +53,29 @@ int main(){
     assert(std::fabs(100+s.x*2.-px)<1.e-9&&std::fabs(70+s.y*2.-py)<1.e-9);
     f.x=s.x;f.y=s.y;auto last=f;s.cancel();s.start(last,t);f.hotX=900;f.hotY=100;s.animate(f,t,.016,1920,1080);
     assert(f.x==last.x&&f.y==last.y);samePose(f.pose,last.pose);
-    printf("ReturnFollow %d bounded motion frames; 30/60/144 Hz, 3 sizes, 3 distances, unlimited pursuit, rebase, reentry and controller handoff.\n",samples);
+    // A mouse moving continuously at a reasonable slow speed must release
+    // the special chase as soon as close, without requiring a pause.
+    unsigned movingTransfers=0;
+    for(int hz:{30,60,144})for(double sc:{.55,.78,1.16})for(double speed:{.045,.09}){
+        ReturnFollow r;Pounce::Frame f;
+        f.x=220.;f.y=380.;f.hotX=330.;f.hotY=380.;f.scale=sc;f.pose.root.yaw=PI*.5;
+        r.start(f,0.);double t=0,dt=1./hz;f.hotY=380.;
+        while(r.active&&t<6000.){
+            const auto old=f;t+=dt*1000.;f.hotX=std::round(330.+speed*t);
+            r.animate(f,t,dt,1920,1080);
+            assert(std::hypot((f.x-old.x)/sc,(f.y-old.y)/(sc*CatRig::SE))
+                    <=ReturnFollow::maxRunSpeed*dt+1.e-6);
+        }
+        assert(!r.active&&t<6000.);++movingTransfers;
+        assert(std::hypot((f.hotX-f.x)/sc,(f.hotY-f.y)/(sc*CatRig::SE))
+                <=ReturnFollow::reach+CatController::RECOVERY_RELEASE_GAP+.001);
+        CatController live(f.hotX,f.hotY,sc,false);live.setBounds(1920,1080);
+        live.adoptDisplayed(f,t);assert(live.recovering());
+        t+=dt*1000.;live.pointerMove(std::round(330.+speed*t),380.,t);
+        auto got=live.update(dt,t);
+        assert(std::hypot((f.x-got.x)/sc,(f.y-got.y)/(sc*CatRig::SE))<=CatController::MAX_GROUND_SPEED*dt+1e-6);
+        assert(!live.recovering());
+    }
+    assert(movingTransfers==18);
+    printf("ReturnFollow %d bounded motion frames; 30/60/144 Hz, 3 sizes, 3 distances, unlimited pursuit, rebase, reentry and controller handoff; 18 continuously moving integer-pixel pointer transfers.\n",samples);
 }

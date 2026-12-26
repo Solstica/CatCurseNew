@@ -1,0 +1,64 @@
+CatCursor / CatCurseNew V10.2 — Ordinary follow restoration
+Baseline: final V10.1 CatCurseNew-V10.1-win64-IME.zip
+SHA256 e1f58e8bc31ee6db7cad76437c47d3e42c63a97bf3c1212d1b4764a8454c486b
+Original responsive comparator: published V10 CatCurseNew-V10-win64.zip
+SHA256 05635fa01e1bf6b3ff98afdbd73affb623b4f54b5c1bc5fb2feb77758a1d8b1c
+
+Root cause: V10.1's 500-model-unit/s ground cap and removal of the original
+34-unit residual-gap clamp were applied to ALL ordinary pointer motion.
+V10.2 confines the guard/capped root motion to intentional action recovery,
+including mouse-triggered special clips, grab/drop, real displayed-anchor
+adoption, and the bounded external ReturnFollow. The regular branch restores
+the original V10 response, dash range, speed, gait, location and frame-rate
+tier. There is never a distance-only transition from ordinary follow into
+recovery. Recovery is released after rendering a protected frame and when the
+cat is within 30 model units beyond the normal reach; no distant timeout snap.
+After a window reaction/charged pounce/edge return or existing input candidate
+drop-and-walk, the cat may hand control back while the pointer is moving but
+already close. The actual rendered anchor/gait is handed back, first controller
+frame remains capped. Integer pixel motion at high refresh is recognized over
+a recent 100 ms sample window, not only if every frame changes.
+Candidate detection, candidate right-side geometry, edge animation/state,
+original appearance, pounce timing and intentional hole transport are unchanged.
+
+Integration: overlay the three source headers in src/ and three matching
+regression test files in the root; add both normal_follow_*.cpp source files.
+Main.cpp does not require a behavioral rewrite. If desired, add
+"||ctrl->recovering()" to App::checkRime's allowRime eligibility expression,
+which allows new Rime candidacy to take over during handback guard, as it
+already can during ReturnFollow. This is compatible with the concurrent
+native-IME patch, which may change its own polling rules.
+Follow comparison GIF may be copied into assets/previews.
+Do not copy the full working src tree: only the three changed headers.
+
+Measured results (Linux C++20 O2, actual CPU raster):
+• Exact V10 vs V10.2 normal trace: 37,908 frames; 6 cursor paths × 3 FPS
+  (30/60/144) × 3 sizes (.55/.78/1.16). Positions, paw-relative distance,
+  yaw, complete pose hash, state and FPS tier all identical. No frame
+  entered recovery. All cases stop moving after pointer stops.
+  Shared CSV SHA256: 6ba8184d8e2562afb57d2ab0f8cdf6437d253976490d477ac95e9df0b7c12114.
+  Slowed V10.1 CSV SHA256: d4707e3afca501da538f47816692ed8de63941837186c1477bd94b8a3748c4f6.
+  Example rapid sweep 60 FPS, scale .78: endpoint ground anchor to pointer
+  was 53.82 DIPs in V10 and V10.2, 932.68 DIPs in V10.1.
+• Actual same-path CatRig raster: all 120 V10/V10.2 raw frames byte-identical.
+  The attached three-way GIF shows the V10.1 lag and restored normal follow.
+• motion_continuity_test: 10,341 bounded special-recovery frames;
+  27 distance/FPS/size combinations, eight direct mouse clips, yarn, new
+  window event takeover, physical DPI/size transform, nine protected first
+  frames followed by normal fast response. Deliberate ordinary fast
+  movement is not subject to the special cap.
+• return_follow_test: 6,209 bounded legacy frames, all-edge geometry,
+  unlimited distant chase, rebase, reentry and stationary handoff; plus 18
+  slow/normal integer-pixel moving-pointer handoffs (45/90 DIP/s at 30,60,144
+  FPS and all three sizes). Entry-to-controller first frame remains bounded.
+• perch_return_test: 382 original walk samples; drop, redirect, reopen,
+  monitor-DPI, static handback; plus 18 integer-pixel moving exit/new IME
+  takeovers, including transition into protected normal-motion controller.
+• This patch is not a Windows executable and does not claim live Windows
+  timing/native IME validation. The final integrated release must compile
+  Windows x64 and rerun the regression suite. No repo publication performed.
+
+Reproduce ordinary traces/continuity:
+  bash verify-v102-follow.sh /path/to/V10 /path/to/V10.1 /path/to/V10.2
+The exact trace hash is compiler/platform-specific; same compiler and flags
+on the same machine must produce equal V10/V10.2 traces.

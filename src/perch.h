@@ -12,6 +12,8 @@ struct Perch {
     bool landingReady=false,walking=false;
     double landX=0,landY=0,walkStarted=0,stride=0,walkYaw=0,settlingSince=-1;
     CatPose launchPose{},screenPose{};
+    bool returnPointerKnown=false;
+    double returnHotX=0,returnHotY=0,movingNearSince=-1.,pointerMovedAt=-1e9;
     static bool target(double l,double t,double r,double b,double ml,double mt,double mr,double mb,double scale,double& px,double& py,double minimumWidth=54.){
         double half=60*scale,high=98*scale;
         if(mr-ml<2*half||r-l<minimumWidth||b-t<14||r<=ml||l>=mr||t>=mb||b<=mt)return false;
@@ -31,6 +33,7 @@ struct Perch {
         sx=x;sy=y;started=now;duration=0;arrived=false;
         landingReady=walking=false;
         stride=0;settlingSince=-1;
+        returnPointerKnown=false;movingNearSince=-1.;pointerMovedAt=-1e9;
         capture=!preserve || !havePose;
         if(!capture)launchPose=screenPose;
     }
@@ -56,6 +59,7 @@ struct Perch {
         auto rx=[&](double v){return (oldLeft+oldDpi*v-newLeft)/newDpi;};
         auto ry=[&](double v){return (oldTop +oldDpi*v-newTop )/newDpi;};
         sx=rx(sx);x=rx(x);tx=rx(tx);sy=ry(sy);y=ry(y);ty=ry(ty);landX=rx(landX);landY=ry(landY);
+        returnPointerKnown=false;movingNearSince=-1.;pointerMovedAt=-1e9;
     }
     static double bounded(double v,double lo,double hi){return hi>=lo?std::clamp(v,lo,hi):(lo+hi)*.5;}
     void finishFrame(Pounce::Frame& f){f.x=x;f.y=y;screenPose=f.pose;havePose=true;f.grip={};}
@@ -95,6 +99,9 @@ struct Perch {
         // Recompute a comfortable mouse-relative stopping point every frame.
         // Ground motion is bounded by speed, not remapped to an elapsed
         // percentage of a moving endpoint.
+        if(returnPointerKnown&&std::hypot(hx-returnHotX,hy-returnHotY)>.08*sc)pointerMovedAt=now;
+        returnHotX=hx;returnHotY=hy;returnPointerKnown=true;
+        const bool pointerMoving=now-pointerMovedAt<=100.;
         double dx=hx-x,dy=hy-y,len=std::hypot(dx,dy);
         const double followGap=58*sc;
         const double ratio=len>followGap?(len-followGap)/len:0.;
@@ -117,6 +124,15 @@ struct Perch {
         f.pose=CatPose::lerp(grounded,gait,blend);
         finishFrame(f);
         if(settlingSince>=0&&now-settlingSince>=180.){f.pose=grounded;finishFrame(f);active=false;returning=false;walking=false;}
+        // A continuous slow cursor movement must not lock the cat in the
+        // candidate's exit gait after it has already walked close. Retain
+        // the displayed gait pose; the normal controller's protected
+        // adoption carries any remaining approach without a snap.
+        if(pointerMoving&&now-walkStarted>=170.&&dist<=24.*sc&&
+            std::hypot(hx-x,hy-y)<=followGap+24.*sc){
+            if(movingNearSince<0.)movingNearSince=now;
+            if(now-movingNearSince>=50.){active=false;returning=false;walking=false;}
+        }else movingNearSince=-1.;
     }
     void animate(Pounce::Frame& f,double now,double dt,double viewW=1e30,double viewH=1e30){
         if(!active)return;

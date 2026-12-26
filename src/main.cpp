@@ -654,7 +654,7 @@ struct App {
             return true;
         };
         HWND panel=nullptr;
-        const bool allowRime=perch.active||returning.active||now-lastMoveMs>=360.;
+        const bool allowRime=perch.active||returning.active||ctrl->recovering()||now-lastMoveMs>=360.;
         for(int i=0;allowRime&&i<8;i++){
             panel=FindWindowExW(nullptr,panel,featureTest?L"CatCursorV8TestPanel":L"WeaselPanel",nullptr);
             if(!panel)break;

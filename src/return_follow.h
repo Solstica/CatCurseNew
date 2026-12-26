@@ -14,16 +14,19 @@ struct ReturnFollow {
     bool active=false;
     double x=0,y=0,yaw=0,phase=0,started=0,settled=-1,runBlend=0,gait=0;
     CatPose entry{};
+    bool hasPointer=false;
+    double lastHX=0,lastHY=0,movingNearSince=-1,pointerMovedAt=-1e9;
     void start(const Frame& shown,double now){
         active=true;x=shown.x;y=shown.y;yaw=shown.pose.root.yaw;
         phase=runBlend=gait=0;started=now;settled=-1;entry=shown.pose;
+        hasPointer=false;movingNearSince=-1;pointerMovedAt=-1e9;
     }
-    void cancel(){active=false;settled=-1;}
+    void cancel(){active=false;settled=-1;movingNearSince=-1;hasPointer=false;pointerMovedAt=-1e9;}
     void rebase(double oldLeft,double oldTop,double oldDpi,double newLeft,double newTop,double newDpi){
         if(!active||!(oldDpi>0)||!(newDpi>0))return;
         x=(oldLeft+oldDpi*x-newLeft)/newDpi;
         y=(oldTop+oldDpi*y-newTop)/newDpi;
-        settled=-1;
+        settled=-1;movingNearSince=-1;hasPointer=false;pointerMovedAt=-1e9;
     }
     // f carries the live mouse position and current size. The call that
     // finishes still writes the visible final frame, suitable for handBack.
@@ -32,6 +35,11 @@ struct ReturnFollow {
         dt=std::clamp(dt,0.,.05);
         const double sc=std::max(.1,f.scale), sy=sc*CatRig::SE;
         const double hx=std::clamp(f.hotX,0.,viewW),hy=std::clamp(f.hotY,0.,viewH);
+        if(hasPointer&&std::hypot((hx-lastHX)/sc,(hy-lastHY)/sy)>.08)pointerMovedAt=now;
+        lastHX=hx;lastHY=hy;hasPointer=true;
+        // Actual Windows cursor positions are integer pixels. At high
+        // refresh a slow-moving mouse may be unchanged for several frames.
+        const bool pointerMoving=now-pointerMovedAt<=100.;
         const double dx=(hx-x)/sc,dy=(hy-y)/sy;
         const double len=std::hypot(dx,dy);
         double desired=len>.25?std::atan2(dx,dy):yaw;
@@ -80,6 +88,18 @@ struct ReturnFollow {
         f.away=std::hypot(hx-x-reach*sc*std::sin(yaw),hy-y-reach*sy*std::cos(yaw));
         f.state=finish>0.95?"idle":runBlend>.4?"run":"walk";
         if(finish>=1. && f.away<=2.*sc){active=false;f.pose=idle;f.state="idle";}
+        // A slowly moving pointer may keep the ideal anchor offset >1.5
+        // forever. Once in safe handback range, don't force the user to
+        // stop moving the mouse to regain normal responsive follow. Keep
+        // the actual gait pose and anchor; CatController::adoptDisplayed
+        // protects its next rendered frame.
+        const double handoffGap=std::hypot((hx-x)/sc,(hy-y)/sy);
+        if(!initial&&pointerMoving&&now-started>=150.&&
+            dist<=CatController::RECOVERY_RELEASE_GAP&&
+            handoffGap<=reach+CatController::RECOVERY_RELEASE_GAP&&std::fabs(turn)<.35){
+            if(movingNearSince<0) movingNearSince=now;
+            if(now-movingNearSince>=50.)active=false;
+        }else movingNearSince=-1;
     }
 };
 }

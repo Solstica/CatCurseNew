@@ -1,4 +1,13 @@
-﻿CatCurseNew V10.1 · 实际验证与范围
+﻿CatCurseNew V10.2 · 实际验证与范围
+
+================ V10.2 新增验证 ================
+• 实际合并 V10.2 Windows x64 GUI PE 程序重新交叉编译成功（Zig 0.14.1 / C++20）；包含新 UIA 光标几何、候选菜单发现/代理宿主及诊断 v3，原 Windows 自检入口保留。
+• ime_candidate_test：76 项纯策略检查通过（上一版51项+25项）；其中合成 Win11 风格 927×54 DIP、七个横向候选/三个尾端小按钮，100/125/150/200%缩放均接受。无 Win32 caret 时用合法 UIA 光标几何代入可接受；无几何/非可信进程/错误布局/无选择语义/预测、Emoji、剪贴板、网格、普通大面板等均拒绝。不含实际用户截图或文字。UIA 根和 caret/菜单事件代码完成 Windows x64 交叉编译，不能视为目标浏览器真实 provider 命中。
+• 正常移动回归：37,908 帧实际 V10 对 V10.2 默认控制器轨迹，六路径×30/60/144Hz×三尺寸，逐字节一致（包括全部姿态通道散列、位置、状态、步态及调度 tier）；路径无特殊恢复模式，光栅对比的120帧也完全相同。实际 V10.1 可观测到大幅滞后，而修订后恢复 V10 原响应。
+• 特殊回程：10341 bounded controller 帧，6209 ReturnFollow bounded 帧及18组连续整数光标45/90 DIP/s移交；382原候选落地步行样本及18组移动/重开接管。最终合并源码另外重跑关键回归：ime_candidate_test、motion_continuity_test、return_follow_test、perch_return_test、perch_test、window_reaction_test、edge_peek_test、habits_v8_test、v8_pacing_test、hole_test、scene_render_test、pounce_timing_test、window_policy_test、pounce_test，共14个测试程序均通过。
+• V10.2 新诊断为 Check-IME.cmd（旧命令 --ime-diagnostic），记录每层观察/拒绝计数，即使未发现任何候选。普通应用运行不产出日志。真正 Windows 11 微软拼音浏览器、硬件/DWM动效与计时尚未实机确认。
+============ 以下为上一版本历史验证 ============
+
 ====================================
 
 本次已执行（Linux CPU 离屏/数值，非 Windows 桌面实机）

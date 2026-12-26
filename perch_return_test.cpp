@@ -1,4 +1,5 @@
 #include "perch.h"
+#include "return_follow.h"
 #include <cassert>
 #include <cstdio>
 #include <cmath>
@@ -71,5 +72,39 @@ int main(){
     while(p.active&&steps++<1100){t+=10;f=sleeping(330,350);p.animate(f,t,.01,800,600);}
     assert(!p.active && std::hypot(f.x-330,f.y-350)<=61.);
   }
-  printf("Perch return: %d walk samples; 30/60/144 Hz; drop/redirect/reopen/monitor-DPI/handoff passed.\n",walkSamples);
+  // Input can take over a generic special return in App from the actual
+  // displayed position. Candidate exit then follows a moving mouse only
+  // until near, before protected adoption into normal following.
+  for(int hz:{30,60,144})for(double sc:{.55,.78,1.16})for(double speed:{.045,.09}){
+    const double dt=1./hz;
+    Pounce::Frame f;f.x=220.;f.y=350.;f.scale=sc;
+    f.hotX=600.;f.hotY=350.;f.pose.root.yaw=.5;
+    ReturnFollow r;r.start(f,0.);
+    for(int i=1;i<=hz/3;i++)r.animate(f,i*dt*1000.,dt,2000,1080);
+    const auto shown=f;r.cancel();
+    Perch p;double t=400.;
+    p.visit(t,shown.x,shown.y,410,290);p.animate(f,t,dt,2000,1080);
+    close(f.x,shown.x);close(f.y,shown.y);samePose(f.pose,shown.pose);
+    t+=720.;p.animate(f,t,dt,2000,1080);assert(p.arrived);p.leave(t);
+    const double exitStart=t;
+    while(p.active&&t-exitStart<7000.){
+        const auto old=f;t+=dt*1000.;
+        f.hotX=std::round(500.+speed*(t-exitStart));f.hotY=350.;
+        p.animate(f,t,dt,2000,1080);
+        if(p.walking&&old.pose.root.y==0.)assert(std::hypot(f.x-old.x,f.y-old.y)<=310.*dt+.001);
+    }
+    assert(!p.active&&t-exitStart<7000.);
+    CatController live(f.hotX,f.hotY,sc,false);live.setBounds(2000,1080);
+    live.adoptDisplayed(f,t);assert(live.recovering());
+    t+=dt*1000.;live.pointerMove(std::round(500.+speed*(t-exitStart)),350.,t);
+    auto next=live.update(dt,t);
+    assert(std::hypot((next.x-f.x)/sc,(next.y-f.y)/(sc*CatRig::SE))<=CatController::MAX_GROUND_SPEED*dt+1.e-6);
+    while(live.recovering()&&t-exitStart<9000.){
+      f=next;t+=dt*1000.;live.pointerMove(std::round(500.+speed*(t-exitStart)),350.,t);
+      next=live.update(dt,t);
+      assert(std::hypot((next.x-f.x)/sc,(next.y-f.y)/(sc*CatRig::SE))<=CatController::MAX_GROUND_SPEED*dt+1.e-6);
+    }
+    assert(!live.recovering());
+  }
+  printf("Perch return: %d walk samples; 30/60/144 Hz; drop/redirect/reopen/monitor-DPI/handoff passed; eighteen moving integer-pixel exits and new-IME takeover.\n",walkSamples);
 }
