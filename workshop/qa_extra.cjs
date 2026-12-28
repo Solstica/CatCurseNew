@@ -1,0 +1,28 @@
+// Additional async-generation, mobile gesture, and source-alpha regressions.
+const {chromium}=require('playwright'),assert=require('assert/strict'),path=require('path'),url=require('url');
+const opts={headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:process.env.CHROMIUM_FLAGS?JSON.parse(process.env.CHROMIUM_FLAGS):['--no-sandbox','--disable-dev-shm-usage']};
+(async()=>{const b=await chromium.launch(opts);try{const ctx=await b.newContext({viewport:{width:1100,height:1000},hasTouch:true}),p=await ctx.newPage();let errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(url.pathToFileURL(path.resolve(process.argv[2]||'PhotoCoatStudio.html')).href);await p.waitForFunction(()=>ready&&!dirty&&!!baked,null,{timeout:25000});
+assert.ok(await p.evaluate(()=>coatWorkerJobs>=1&&!coatWorkerBad&&coatWorker!==null));console.log('PASS heavy bake uses local Worker under file CSP (not synchronous fallback)');
+const png=await p.evaluate(()=>{const t=document.createElement('canvas');t.width=1200;t.height=900;const c=t.getContext('2d');const grad=c.createLinearGradient(0,0,t.width,t.height);grad.addColorStop(0,'#e5241a');grad.addColorStop(.5,'#52dd33');grad.addColorStop(1,'#413fc8');c.fillStyle=grad;c.fillRect(0,0,t.width,t.height);c.clearRect(0,0,110,110);return t.toDataURL().split(',')[1]});
+await p.locator('#file').setInputFiles({name:'zoom.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await p.waitForFunction(()=>sampleId===-1&&!dirty&&source.width===1200);await p.locator('#blankSel').click();await p.waitForFunction(()=>dirty&&!baked&&document.querySelector('#status').textContent.includes('选区为空'));
+const sc=async(u,v)=>{await p.locator('#photo').scrollIntoViewIfNeeded();return p.evaluate(([u,v])=>{const r=viewport(),b=C.getBoundingClientRect();return [b.x+(r.x+u*r.w)/C.width*b.width,b.y+(r.y+v*r.h)/C.height*b.height]},[u,v]);};
+const drag=async(a,z)=>{const q=await sc(...a),t=await sc(...z);await p.mouse.move(...q);await p.mouse.down();await p.mouse.move(...t,{steps:6});await p.mouse.up()};
+const stable=()=>p.waitForFunction(()=>!dirty&&!!baked&&ready,null,{timeout:14000}).catch(async e=>{console.error('DIAG',await p.evaluate(()=>({status:document.querySelector('#status').textContent,dirty,ready,workerBad:coatWorkerBad,mask:ed.mask.reduce((a,b)=>Math.max(a,b),0),nonzero:ed.mask.reduce((a,b)=>a+Number(b>0),0),ops:ed.ops.length,zoom:ed.zoom,g:ed.g?.kind})));throw e});
+const hash=()=>p.evaluate(()=>{let h=0;for(const v of ed.mask)h=(Math.imul(h,16777619)^v)|0;return h;});
+const value=(u,v,key='gen')=>p.evaluate(([u,v,key])=>{let a=key==='gen'?analysis:{width:source.width,height:source.height,mask:ed.mask};return a?.mask[(v*a.height|0)*a.width+(u*a.width|0)]??-1;},[u,v,key]);
+const baseEmpty=await hash();await p.locator('[data-mode="brush"]').click();await p.locator('#brushSize').focus();await p.keyboard.press('Home');
+await p.locator('#zoomIn').click();await p.locator('#zoomIn').click();const tiny=await sc(.505,.496);await p.mouse.click(...tiny);await stable();
+assert.ok(await p.evaluate(()=>analysis.stats.visiblePixels>=1));console.log('PASS isolated 1 px brush at zoom can generate a skin from a 1200px image');
+await p.locator('#fitView').click();await p.locator('#blankSel').click();await p.waitForFunction(()=>dirty&&!baked);
+const h0=await hash();assert.equal(h0,baseEmpty);await p.locator('[data-mode="rectshape"]').click();await drag([.01,.01],[.06,.07]);await p.waitForTimeout(450);assert.equal(await hash(),baseEmpty);assert.ok(await p.locator('#save').isDisabled());console.log('PASS cannot resurrect transparent source by adding selection');
+await drag([.38,.40],[.49,.52]);await stable();const beforePinch=await hash(),z1=await p.evaluate(()=>ed.zoom),mid=await sc(.5,.5);const session=await ctx.newCDPSession(p);
+const touch=(id,x,y)=>({x,y,id,radiusX:5,radiusY:5,force:1});const s=(type,touchPoints)=>session.send('Input.dispatchTouchEvent',{type,touchPoints});let [x,y]=mid;
+await s('touchStart',[touch(1,x-28,y),touch(2,x+28,y)]);await s('touchMove',[touch(1,x-54,y+2),touch(2,x+64,y+2)]);await s('touchEnd',[]);assert.ok((await p.evaluate(()=>ed.zoom))>z1*1.65);assert.equal(await hash(),beforePinch);
+await p.locator('#fitView').click();console.log('PASS real Chromium two-finger pinch changes viewport but never lays down a stray mark');
+await p.locator('#subSel').click();await drag([.40,.43],[.43,.46]);await p.locator('#maskMode').selectOption('crop');await stable();
+assert.ok(await value(.415,.447)<80);assert.ok(await value(.45,.49)>200);const seedAfter=await hash();
+await p.keyboard.press('Control+z');await stable();assert.ok(await value(.415,.447)<80);assert.ok(await value(.45,.49)>200);assert.notEqual(await hash(),seedAfter);console.log('PASS changing seed mode preserves all logged shapes/holes; undo restores previous base exactly');
+await p.locator('#subSel').click();await drag([.44,.48],[.465,.50]);await p.waitForTimeout(305);await p.locator('#addSel').click();await drag([.52,.43],[.58,.48]);await p.locator('#subSel').click();await drag([.535,.442],[.55,.459]);await stable();
+assert.ok(await value(.529,.438)>190&&await value(.54,.451)<40&&await value(.456,.49)<40);console.log('PASS overlapping edits while a worker job runs cannot publish an obsolete bitmap');
+const hf=await hash();await p.locator('#reset').click();await stable();assert.notEqual(await hash(),hf);await p.locator('#undo').click();await stable();assert.equal(await hash(),hf);console.log('PASS reset selection/marks is reversible by unified history');
+assert.deepEqual(errors,[]);console.log('PASS no uncaught browser exceptions');}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});

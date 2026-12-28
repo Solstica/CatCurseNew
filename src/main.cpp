@@ -1011,7 +1011,7 @@ struct App {
             AppendMenuW(acts,MF_SEPARATOR,0,nullptr);
             AppendMenuW(acts,MF_STRING,IDM_HOLE_PREVIEW,L"掉进洞里，再从鼠标上方掉下来");
             AppendMenuW(acts,MF_SEPARATOR,0,nullptr);
-            AppendMenuW(acts,MF_STRING,IDM_HISS,L"关闭：弓背炸毛，露牙哈气");
+            AppendMenuW(acts,MF_STRING,IDM_HISS,L"关闭：弓背炸毛，压耳哈气");
             AppendMenuW(acts,MF_STRING,IDM_CONFUSED,L"最小化：困惑地歪头");
             AppendMenuW(acts,MF_STRING,IDM_CURIOUS,L"打开窗口：走近了嗅一嗅");
             AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(acts),L"动作预览");

@@ -1,82 +1,46 @@
-﻿CatCurseNew V11.2 贴图拼接及风格化修复版 · 实际验证与范围
+﻿CatCurseNew V11.3 · 自由选区版：测试与已知边界
 
-================ V11.2 新增验证 ================
-• 使用 Zig 0.14.1 / C++20 从冻结的 V11.2 原生源码重新构建 Windows x64 GUI PE，静态检查通过。正式应用图标和清单资源保持原发布包；应用入口及其它渲染源代码保持 V11.1 字节一致，修复仅修改 photo_coat_rig.inc。旧 CATUV101 皮肤格式不变。
-• 同一实际照片皮肤48帧原生复现耳、尾等部位遮挡拼接，前后 alpha 完全一致。补足相邻耳/尾深度切片间的连续采样，避免未覆盖的间隔导致远端材质穿透。
-• 240个多动作帧原内置BGRA恢复默认共84,257,280字节逐值相同；相同真实涡纹皮肤240帧 alpha 的21,064,320字节逐值相同。48帧用户问题复现的2,695,680个alpha样本逐值相同；重叠区域350个实体像素 alpha255，无内部透空。前视尾右缘逐行二阶差≥2px突变由6次降到0次；后视尾影断链变连续。共享Linux常用180帧中位3.075ms、P95 6.779ms（不同于实际Windows帧率）。详见 Tests-ear-tail.txt。
-• 同步更新工坊 UV：内置19/19帧与原版逐像素相同；真实照片纹理的浏览器预览与原生渲染 RGB 平均绝对误差0.202686/255、99.32172%通道差≤5/255。
-• 新工坊四阶模式生成的 Angora、Chelsea、Tabby-fullbody 三份实际浏览器导出 .cattex 均通过新原生解析和240帧/份离屏测试，总计720帧。共享Linux运行中常用比例中位3.72–5.72ms，存在并行负载，不能证明目标Windows FPS。
-• 最终真实 Chromium 二次完整验收通过：三份原版柔和皮肤逐字节还原、2/3/4/6色阶及锐化两端均产生区分、原眼色和头部定位不随风格级别改变、暂停/闭眼/背面/动作预览通过、PNG与CATUV101纹理字节一致、移动布局无溢出、零网络请求和脚本异常。
-• 尚未实测真实 Windows 界面、托盘、重启持久化和动画帧率；交叉编译和离屏测试不可替代目标电脑运行。
+用户入口：退出旧版，完整解压并运行同目录 CatCursor.exe。右键托盘打开「照片贴图工坊」或直接双击 PhotoCoatStudio.html。本版只改原生绘制的嘴部图层和托盘的旧哈气说明，不改骨架、行为控制器、颈部和耳尾连续深度，以及原有 CATUV101 格式。
 
-以下为旧版本历史记录。
+一、实际浏览器交互：Chromium 131.0.6778.0，打开本地 file:// 页面。默认首屏绿色/红色入口可见，不依赖远程模型、网络或开发服务器。以下不是模拟 DOM 测试。
+PASS file:// → initial example, WASM, automatic generation
+PASS preset red/green overlay and both editing entrances visible by default
+PASS local transparent PNG import resets history without network
+PASS empty selection stays empty and cannot export stale skin
+PASS two disjoint shapes union, repeated square idempotent, outside pixels excluded in actual generator
+PASS red difference; green re-add; eraser; diameter keys; Ctrl/Shift-Z undo/redo
+PASS freehand lasso closes and adds only polygon interior
+PASS cat-face preset preserves ear peaks and centre notch, adds to earlier regions
+PASS willow brush has tapered freehand ends, one full stroke per history action
+PASS wheel zoom anchored to pointer; button zoom, panning and fit do not edit mask
+PASS unified history interleaves landmark and mask without replacing previously painted region
+PASS a new edit after undo discards only the redo branch
+PASS cancelled pointer gesture does not commit
+PASS real browser export yields valid fixed-length old-compatible CATUV101
+PASS all 19 real-browser preview poses render, including 7 hissing frames
+PASS no page errors, no outbound HTTP requests
+PASS narrow viewport retains working editor with no horizontal overflow
+PASS heavy bake uses local Worker under file CSP (not synchronous fallback)
+PASS isolated 1 px brush at zoom can generate a skin from a 1200px image
+PASS cannot resurrect transparent source by adding selection
+PASS real Chromium two-finger pinch changes viewport but never lays down a stray mark
+PASS changing seed mode preserves all logged shapes/holes; undo restores previous base exactly
+PASS overlapping edits while a worker job runs cannot publish an obsolete bitmap
+PASS reset selection/marks is reversible by unified history
+PASS no uncaught browser exceptions
 
+二、直接检查右侧是否真的重画，而不仅仅改提示文字
+用一张人工红/蓝双色图片，先画左侧红选区，再用方框并入右侧蓝色，随后用红色扣掉原先的左侧。每一步的漫画图、UV 和正脸猫三个真实 Canvas 全部改变；分别导出的 .cattex 像素均色为 [208.06, 50.56, 40.16]、[119.43, 86.13, 136.98]、[35.9, 102.01, 223.11]。撤销与重做分别逐字节还原前态和末态的导出，三处预览也逐个一致。
+在红图编辑未完成时导入延后解码的蓝图，下载按钮在解码期间立即锁定，完成后 UV 由 [208, 37, 52] 变为 [49, 79, 213]；另输入损坏 PNG 后恢复蓝图和选区，重新导出的字节完全相同。零外部 HTTP 请求及页面异常。
+真实浏览器导出的皮肤、19 个相同姿态和同源 C++ 离屏渲染逐像素比较：1,154,440 像素，alpha 完全相同。RGB 仅 5 个像素位置相差 1/255（不同编译目标浮点舍入）。
 
-================ V11.1 新增验证 ================
-• 从冻结的修复源码重新构建 Windows x64 GUI PE（Zig 0.14.1 / C++20），非旧 EXE。Win32 导入和原 CATUV101 兼容路径未改；仅照片渲染的 cat_rig.h / photo_coat_rig.inc 与 V11.0 不同。
-• 真实虎斑贴图在72个走路/坐姿转向离屏帧中，V11.0 与 V11.1 完整 alpha 逐字节相同；头颈纹理锐利台阶改善。
-• 同步重新烘焙工坊 UV：内置19/19帧与原版完全相同；真实参考材质的浏览器预览与独立原生渲染相比，RGB通道平均绝对误差约0.207/255，99.286%通道误差≤5/255。
-• 连续72帧的4,308,480个 alpha 样本完全相同；6组颈部区域内强纵向邻像素梯度（RGB通道差均值＞38，含瞳孔和描边）由852降至545（下降36.0%）；独立48帧单列梯度指标147降至73（约50%）。这是局部梯度统计，不等同于所有姿态无接缝。
-• 240帧回归：V11未开启与V11.1导入后恢复原内置的84,257,280个完整BGRA字节完全相同；真实相同皮肤240帧前后21,064,320个alpha字节完全相同。
-• 云端共享 Linux 原生离屏、常用尺寸180帧中位旧3.58ms→新3.89ms，新P95 12.09ms（旧6.68ms）；包含超大3.25倍全部240帧新P95 27.29ms。测试机存在并行计算，不能推断实际Windows FPS。详见 Tests-photo-joint.txt。
-• 未实测真实 Windows GUI、任务栏、输入法或持久化，不把原生离屏和 Windows 交叉编译等同于实机运行。其它回归详见本包 V11.1 修复验收说明。
+三、无鼻嘴与兼容性
+• 同一件 V11.2 旧照片皮肤和原内置毛色，144 对固定姿势仅改变 mouth.open。V11.2 共 128 对、11,974 像素变化；V11.3 共 0 对、0 像素变化。所有闭嘴姿势的合并摘要前后相同。气线与眨眼仍变化（36 个气线对照、14 个眼部对照），504 个窗口动作的完整渲染与裁剪渲染逐像素一致。
+• 对同一人工源图加/不加鼻垫、嘴线、嘴角，在三种倾角 × 两种风格 × 清理源眼开/关共 12 对测试中，漫画图、输出遮罩和整张 UV 逐字节相同。鼻尖是局部清理定位点，不是成品图层；侧脸不准时可手动重新定位，不能从单图识别所有画风和姿势。
+• V11.2 原包六件和 V11.3 六件新样例在当前原生渲染器各读取并绘制 240 帧，共 2,880 帧。旧皮肤默认不被改写，若当初把照片鼻嘴烘进了纹理，可以用 LegacyFaceClean.html 局部修复并另存。实际旧皮肤修复工具检查：两件仅鼻嘴测试标记不同的皮肤修后完全一致，32 字节头和另外五个图块不变；可点选、调范围、拒绝损坏文件。工坊三张示例 × 柔和/四阶的六个 CATUV101 已实际导出；每个 294944 字节。
+• 真实动作对比见 assets/previews/V11.3-无嘴哈气-原生对照.png。若旧版已把鼻嘴画成纹理，安装新程序会移除绘制的口型，但不会猜测并改写你的原文件。
 
-以下为旧版本历史记录。
-
-
-================ V11.0 新增验证 ================
-• Windows GUI PE32+ x86_64 实际用 Zig 0.14.1 / C++20 交叉编译成功；包含资源图标/原系统清单、GetOpenFileNameW、ShellExecuteW 及原子活动贴图保存 MoveFileExW。依赖系统 DLL/UCRT，无新增 Python/Node/GPU 运行时。静态 PE 检查通过。
-• 独立严格文件读取：固定 294944 字节；格式与尺寸由 PhotoCoat 校验。只有成功验证、写入并提交的新活动贴图才切换；默认 preferences.txt 不变。Win32 对话框、托盘交互、重启持久化仍未真实 Windows 实测；提供 Check-photo.cmd 离屏 Windows 自检，不等价于实机测试。
-• 原生离屏、720 帧三份实际浏览器导出样例与旧版像素一致性等新增验收详见 Tests-photo.txt。
-• V10.2 旧测试记录从以下历史章节开始，勿当作本版新增 Windows 实测。
-
-
-================ V10.2 新增验证 ================
-• 实际合并 V10.2 Windows x64 GUI PE 程序重新交叉编译成功（Zig 0.14.1 / C++20）；包含新 UIA 光标几何、候选菜单发现/代理宿主及诊断 v3，原 Windows 自检入口保留。
-• ime_candidate_test：76 项纯策略检查通过（上一版51项+25项）；其中合成 Win11 风格 927×54 DIP、七个横向候选/三个尾端小按钮，100/125/150/200%缩放均接受。无 Win32 caret 时用合法 UIA 光标几何代入可接受；无几何/非可信进程/错误布局/无选择语义/预测、Emoji、剪贴板、网格、普通大面板等均拒绝。不含实际用户截图或文字。UIA 根和 caret/菜单事件代码完成 Windows x64 交叉编译，不能视为目标浏览器真实 provider 命中。
-• 正常移动回归：37,908 帧实际 V10 对 V10.2 默认控制器轨迹，六路径×30/60/144Hz×三尺寸，逐字节一致（包括全部姿态通道散列、位置、状态、步态及调度 tier）；路径无特殊恢复模式，光栅对比的120帧也完全相同。实际 V10.1 可观测到大幅滞后，而修订后恢复 V10 原响应。
-• 特殊回程：10341 bounded controller 帧，6209 ReturnFollow bounded 帧及18组连续整数光标45/90 DIP/s移交；382原候选落地步行样本及18组移动/重开接管。最终合并源码另外重跑关键回归：ime_candidate_test、motion_continuity_test、return_follow_test、perch_return_test、perch_test、window_reaction_test、edge_peek_test、habits_v8_test、v8_pacing_test、hole_test、scene_render_test、pounce_timing_test、window_policy_test、pounce_test，共14个测试程序均通过。
-• V10.2 新诊断为 Check-IME.cmd（旧命令 --ime-diagnostic），记录每层观察/拒绝计数，即使未发现任何候选。普通应用运行不产出日志。真正 Windows 11 微软拼音浏览器、硬件/DWM动效与计时尚未实机确认。
-============ 以下为上一版本历史验证 ============
-
-====================================
-
-本次已执行（Linux CPU 离屏/数值，非 Windows 桌面实机）
-• return_follow_test.cpp：6209 个按物理速度上限连续推进的采样；30/60/144 FPS、三尺寸、三距离，连续移动目标不限时追赶；四边几何和屏外起点、负坐标/跨 DPI、取消重启首帧70个姿态通道匹配、正常控制器接管。地面实际位置不做突然夹断，不因超时跳到指针。
-• motion_continuity_test.cpp：12671 个有界地面帧；27组尺寸/距离/30/60/144 FPS、原生8种鼠标触发姿态、毛线球抓放、窗口事件重新接管、尺寸调整及跨DPI后的物理位置保留。原先将未到达距离硬裁至34模型单位的控制器逻辑已移除，所有普通地面子步总位移限速；远距离清除休眠计时。真实哈气和右键扑击回程预览由实际 CPU 光栅器输出。
-• edge_peek_test.cpp：23472 个状态采样、8508 个实际 SpriteSurface 光栅帧、5196 探头帧、6036 个隐藏采样、172 次返程，错误0；四边四角、三体型、四类 DPI、外边/共享边拓扑、跨屏变换、突然移入/自然回场。边缘故意隐藏是明确功能，旧 V8 “一直完整露出”验证已替换，不是该测试失败。
-• perch_test.cpp 和 perch_return_test.cpp：候选位置右偏和显示器安全回退；382 个行走采样，真实空中/落地阶段重开、实时指针方向、多屏和交接通过。候选检测从14项扩展到51项策略检查，真实 Linux断言全部通过；完整 Windows x64 PE 交叉编译通过。新增可信子窗、固定官方 ID 多匹配、精确旧 View、中文+caret+横行选择控件组合、原生 IME 发现提示、HKL 异常下只有权威路径、窄原生候选吸附几何。Windows实际微软拼音实例尚未复现；Check-IME.cmd为20秒本机元数据诊断，不读取任何输入内容、不自动上传。
-• 旧机制回归：三种窗口反应 504 帧真实光栅；492 次旧场景完整/小位图逐像素一致；普通 habits，掉洞轨迹/追踪，V8 30/60/144Hz 三种×1000帧调度，蓄力1000点速度连续/18次跳跃及五连击旧行为均通过。
-• Zig 0.14.1 真实编译并链接 Windows x86-64 GUI 新 EXE，含图标/清单、WinEvent/IME/多屏依赖；完整 ZIP CRC 以及 SHA-256 文件清单校验。不是旧 EXE 改名。
-
-Windows 自检（提供但未在 Linux 上执行）
-Check-v10.1.cmd 依次运行 --v8-test、--v9-test、--v101-test：
-合成候选/边缘及洞口场景、合成窗口事件与三种实际绘制路径、窗口/蓄力结束后实时鼠标回程的合成坐标验证。不读取实际输入法/网页、不改鼠标设置、不装全局输入钩子。日志是本地合成或窗口自检，不代表实机浏览器或微软拼音命中测试。实际 Windows 显示器拓扑、DPI变更、UIA提供者和视觉速度仍需用户实机确认。
-
-V10 旧测试记录（以下结果为旧版相关机制）
-CatCursor Lite v10 · 测试记录
-
-基线：提供的 CatCursor-Lite-v8-win64.zip，并非从网上猜测的源码。编译目标 Windows x86-64 GUI；实际工具 Zig 0.14.1 / C++20。识别模块使用只读 WinEvent 和 Windows UI Automation COM 接口。
-
-V10 实际执行（离屏及交叉编译）：
-• perch_return_test：30/60/144 Hz，共382个行走采样；固定落点、落地再走、实时鼠标转向、退场中空中/地面重新出现候选窗的首帧姿态位置连续、跨屏负坐标和 DPI rebase、地面交接。保留 v8_pacing_test 三档刷新率×1000帧回归及候选窗起跳反转。
-• ime_candidate_test：14项宿主路径、CJK布局、准确候选栏 ID、前台、可见性、大小与相交范围策略；Windows x64 编译通过。微软标准参考 https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editor-requirements 。这不是实际 Windows 微软拼音候选控件树的命中测试。
-• pounce_timing_test：1000个单调、对称的解析进度采样；峰值2.187491倍平均速度，18种尺寸/方向/距离的跳跃检查；释放目标固定、起落速度连续、旧五连击跳不变。
-• 旧版回归：504个窗口反应帧、672个屏幕边缘帧、96次退出、492个洞口/场景逐像素一致、蓄力原测试及候选窗帧调度。
-• 本次重新交叉编译 PE32+ Windows x64 GUI EXE、检查资源与依赖；完整 ZIP SHA-256 清单与 CRC 逐条通过。Windows 真实桌面、输入法、浏览器和帧率尚未运行验证。
-
-V9.2 融合版实测（离屏）：504 个光栅帧全部通过。1136 个时间样本中，哈气除眼、嘴、耳、头部朝向之外的全部姿态通道、位置、原身体炸毛幅度与最初 V9 逐数值完全一致；另两动作全姿态一致。源代码中脸部和哈气气流绘制与指定 GIF2 源码一致（面部强度变量独立于身体炸毛强度）。实际参考 GIF 和融合版同尺寸峰值及连续帧目视确认。
-
-V9 已执行
-• 25 个窗口生命周期 / 标签集合对照：新开、启动基线、最小化前后两次确认不重复、还原、销毁、重复销毁；单标签减少、正常点击或中键对应的几何与 ID、非鼠标结构变更、全空或失败的访问性树、重排、增页、网页内容区域点击、拖动、同数量变更/整栏替换、批量移除等。
-• 504 帧新动作实际光栅测试，检查猫的姿势、动作阶段、三个尺寸和 100/150% DPI 下的输出/裁切一致性，走近方向、两种歪头、先炸毛后哈气、终点交接、鼠标热点保留。预览由同一个 CatRig 逐帧渲染，不是示意图。
-• V8 回归：v8_pacing_test.cpp 的三种调度速率及中途返航；edge_visibility_test.cpp 的 672 个边角样本中主要轮廓完整，96 次退出正常；hole_test.cpp 的洞口与多屏逻辑；scene_render_test.cpp 的 492 个新/旧位图逐像素一致。
-• 检查新生成的 CatCursor.exe 为 PE32+ x86-64 Windows GUI，核对 .rsrc 与系统库导入、压缩包 CRC 和内含清单。没有用旧 EXE 改名。
-
-可独立复跑（以下在源码包根目录；不使用 -DNDEBUG 关闭断言）
-  g++ -Isrc -std=c++20 -O2 window_policy_test.cpp -o policy_test && ./policy_test
-  g++ -Isrc -std=c++20 -O2 window_reaction_test.cpp -o visual_test && ./visual_test
-  其余源文件同理。例如 edge_visibility_test.cpp、scene_render_test.cpp。
-
-尚未实测：真实 Windows 10/11 桌面、实际 Chrome / Edge / Firefox 的无障碍事件差异、小狼毫和系统调度下的真实 FPS。本机自检可以运行 Check-v9.cmd。它用单独临时测试进程产生真实系统窗口事件、再在隔离环境中调用日常程序同一套菜单动作和绘制代码；不操作其他应用或现有标签页。如果自检通过但浏览器标签行为不同，请检查「对窗口操作做反应」是否开启、是否全屏静默，并记录浏览器名称、版本、点击 × / 中键 / 快捷键以及其他两个动作是否正常。普通大小视窗中使用两三个无关紧要的新标签尝试即可。
-
+四、再现与交付
+• 工坊开发说明在 workshop/README.md。额外两项：用 Playwright + Pillow 的 workshop/qa_round_trip.py 检查绘图、三处预览及导出往返；用 workshop/qa_live_switch.cjs 检查换图解码/损坏图片恢复。无需这些依赖即可正常使用工坊或桌面猫。
+• Win64：Zig 0.14.1，C++20，来自本版 src/main.cpp；已检查 PE32+ AMD64、Windows GUI、资源目录、托盘新文字，并保留原图标和应用清单。EXE 大小 1327104，SHA-256 33b35ff29015482d3d42527fd6ead7f444efba65a2eb54681ba9922ff3b56eaa。完整工坊 SHA-256 4376c18666271227d10da9a4bb535db63ed7aaa6be117b3fd6c5fa5dfc059424。SHA256SUMS.txt 列出包内各文件哈希（它本身除外）。
+• 未在 Windows 真机运行托盘、DPI、IME、触摸屏或重启持久化。Linux 原生渲染/浏览器验证与 Windows 交叉编译均不等于实机测试。浏览器触控输入为真实浏览器中的自动化手势，并非实体触摸屏。

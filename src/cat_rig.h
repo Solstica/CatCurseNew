@@ -1903,57 +1903,10 @@ private:
         }
         ctx.setGlobalAlpha(baseAlpha);
 
-        // Mouth (open during meow)
-        double p = clamp(y.mouth.open, 0.0, 1.15);
-        if (p > 0.03) {
-            auto iA = makeDecal(rig, 0.0, -0.3, 0.6);
-            double W = smooth(iA.eval(0, 0).f, 0.06, 0.24);
-            if (W > 0.0) {
-                double b = mix(2.8, 8.0, std::sqrt(std::min(1.0, p)));
-                const double hiss=clamp(opts.hiss,0.,1.);
-                b*=1+.39*hiss;
-                double qA = 12.5 * p * (1-.37*hiss);
-                double I = 3.2;
-                int S = hi ? 36 : 22;
-                auto fillPoly = [&](const std::vector<std::pair<double, double>>& pts, RGBA col) {
-                    std::vector<DecalPt> okPts;
-                    for (const auto& pt : pts) {
-                        auto dp = iA.eval(pt.first, pt.second);
-                        if (dp.ok) okPts.push_back(dp);
-                    }
-                    if (okPts.size() < 3) return;
-                    ctx.setFillStyle(col);
-                    ctx.beginPath();
-                    for (size_t idx = 0; idx < okPts.size(); ++idx) {
-                        if (idx == 0) ctx.moveTo(okPts[idx].u, okPts[idx].v);
-                        else ctx.lineTo(okPts[idx].u, okPts[idx].v);
-                    }
-                    ctx.closePath();
-                    ctx.fill();
-                };
-                ctx.setGlobalAlpha(baseAlpha * W);
-                std::vector<std::pair<double, double>> outer, tongue;
-                outer.reserve(S); tongue.reserve(S);
-                for (int d = 0; d < S; ++d) {
-                    double ang = static_cast<double>(d) / S * TAU;
-                    double sn = std::sin(ang);
-                    outer.push_back({std::cos(ang) * b * (sn < 0 ? 1.0 - 0.1 * sn * sn : 1.0),
-                                     I - 1.6 * p + sn * (sn > 0 ? 2.2 * p : qA)});
-                    tongue.push_back({std::cos(ang) * b * 0.62,
-                                      I - 1.6 * p - qA * 0.72 + sn * qA * (sn > 0 ? 0.26 : 0.2)});
-                }
-                fillPoly(outer, pal.mouth);
-                fillPoly(tongue, RGBA::fromHex(0xF2878C));
-                if (!opts.hideFangs && p > 0.35) {
-                    for (double m : {1.0, -1.0}) {
-                        fillPoly({{m * b * 0.74, I - 0.5 * p}, {m * b * 0.34, I + 0.3 * p}, {m * b * 0.52, I - (4.2+2.5*hiss) * p}},
-                                 RGBA::fromHex(0xFFFFFF));
-                    }
-                }
-                ctx.setGlobalAlpha(baseAlpha);
-            }
-        }
-
+        // V11.3 ink contract: the face consists of the original animated eyes only.
+        // Keep the underlying animation channels, action timing and external hiss-air
+        // strokes intact. Do not paint the mouth, teeth, tongue or a replacement nose.
+        
         // Loading spinner on top of head
         double R = clamp(y.spinner.alpha, 0.0, 1.0) * smooth(rig.hz.y * SE + rig.hz.z * CE, -0.5, -0.15);
         if (R > 0.01) {

@@ -11,4 +11,4 @@ https://commons.wikimedia.org/wiki/File:Tabby_kitten_profile_standing_facing_rig
 
 参考图未展示全部体表，背面等缺失部位为相邻纹理补全，并非实际观测。
 
-V11.2 新版示例：文件名带 -4level 后缀的是同一三张公开照片使用当前四阶风格化算法重新导出的版本；无 -4level 后缀的旧版样例用于兼容和样式对比。
+V11.3：以上三张源图各在本版工坊按默认四阶（-4level）与柔和（无后缀）实际导出；两种样式都先清理照片鼻嘴。已有 V11.2 CATUV101 文件仍可直接导入，不强制改写。
