@@ -7,12 +7,14 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
 #include <psapi.h>
 
 #include "canvas2d.h"
 #include "surface.h"
 #include "cat_pose.h"
 #include "cat_clips.h"
+#include "photo_coat.h"
 #include "cat_rig.h"
 #include "cat_controller.h"
 #include "habits.h"
@@ -42,6 +44,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "advapi32.lib")
 
@@ -55,6 +58,9 @@ constexpr UINT WM_APP_GUARD_DEAD = WM_APP + 3;
 constexpr UINT IDM_COAT_BLACK  = 1001;
 constexpr UINT IDM_COAT_ORANGE = 1002;
 constexpr UINT IDM_COAT_CALICO = 1003;
+constexpr UINT IDM_WORKSHOP = 1004;
+constexpr UINT IDM_PHOTO_IMPORT = 1005;
+constexpr UINT IDM_PHOTO_RESTORE = 1006;
 constexpr UINT IDM_SIZE_SMALL  = 1010;
 constexpr UINT IDM_SIZE_MEDIUM = 1011;
 constexpr UINT IDM_SIZE_LARGE  = 1012;
@@ -109,6 +115,87 @@ std::wstring getExeDir() {
     std::wstring p = getExePath();
     size_t pos = p.find_last_of(L"\\/");
     return (pos == std::wstring::npos) ? L"." : p.substr(0, pos);
+}
+
+// The image workshop exports only an opaque 384x256 RGB texture and two eye
+// RGB values. Never run image bytes, follow a reference in them, or load a
+// whole source photograph into the desktop process. The active copy is kept
+// separate from V10.2 preferences; valid imports are atomically committed.
+constexpr size_t kPhotoBytes = 32u + 384u * 256u * 3u;
+std::wstring activePhotoPath() { return getExeDir() + L"\\active-photo.cattex"; }
+
+bool readPhoto(const std::wstring& path, std::vector<uint8_t>& bytes) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if(f==INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{}; DWORD got=0, extra=0; uint8_t tail=0;
+    bool ok = GetFileType(f)==FILE_TYPE_DISK && GetFileSizeEx(f,&size) &&
+              size.QuadPart==static_cast<LONGLONG>(kPhotoBytes);
+    if(ok) {
+        bytes.resize(kPhotoBytes);
+        ok = ReadFile(f,bytes.data(),static_cast<DWORD>(bytes.size()),&got,nullptr) &&
+             got==bytes.size() && ReadFile(f,&tail,1,&extra,nullptr) && extra==0;
+    }
+    CloseHandle(f);
+    if(!ok) bytes.clear();
+    return ok;
+}
+
+bool persistPhoto(const std::vector<uint8_t>& bytes) {
+    const auto dest=activePhotoPath();
+    const auto temp=dest + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64())+L".tmp";
+    HANDLE f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f==INVALID_HANDLE_VALUE)return false;
+    DWORD wrote=0;
+    bool ok=WriteFile(f,bytes.data(),static_cast<DWORD>(bytes.size()),&wrote,nullptr) && wrote==bytes.size() && FlushFileBuffers(f);
+    CloseHandle(f);
+    if(ok)ok=MoveFileExW(temp.c_str(),dest.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!ok)DeleteFileW(temp.c_str());
+    return ok;
+}
+
+bool loadPhotoFrom(const std::wstring& path, bool persist, HWND owner) {
+    std::vector<uint8_t> bytes;
+    auto candidate=std::make_unique<cat::PhotoCoat>();
+    if(!readPhoto(path,bytes)||!candidate->decode(bytes.data(),bytes.size())) {
+        if(persist)MessageBoxW(owner,L"无法导入：请选择贴图工坊导出的 .cattex 文件（384×256 的 CATUV101 格式）。原来的皮肤未改变。",L"猫猫贴图",MB_OK|MB_ICONWARNING);
+        return false;
+    }
+    if(persist && !persistPhoto(bytes)) {
+        MessageBoxW(owner,L"皮肤已验证，但当前程序目录不可写或文件被占用。请将程序解压到可写目录再试。原来的皮肤未改变。",L"猫猫贴图",MB_OK|MB_ICONWARNING);
+        return false;
+    }
+    cat::photoCoat()=std::move(*candidate);
+    return true;
+}
+
+bool importPhoto(HWND owner) {
+    std::vector<wchar_t> path(32768,L'\0');
+    OPENFILENAMEW o{};o.lStructSize=sizeof(o);o.hwndOwner=owner;
+    o.lpstrFilter=L"猫猫皮肤 (*.cattex)\0*.cattex\0所有文件 (*.*)\0*.*\0\0";
+    o.lpstrFile=path.data();o.nMaxFile=static_cast<DWORD>(path.size());
+    o.lpstrTitle=L"导入照片皮肤";o.lpstrDefExt=L"cattex";
+    o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER|OFN_DONTADDTORECENT;
+    if(!GetOpenFileNameW(&o))return false;
+    return loadPhotoFrom(path.data(),true,owner);
+}
+
+bool restorePhoto(HWND owner) {
+    if(!DeleteFileW(activePhotoPath().c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND) {
+        MessageBoxW(owner,L"皮肤文件正被占用或目录不可写，无法永久恢复内置毛色。原来的皮肤未改变。",L"猫猫贴图",MB_OK|MB_ICONWARNING);
+        return false;
+    }
+    cat::photoCoat().clear();
+    return true;
+}
+
+void openWorkshop(HWND owner) {
+    const auto path=getExeDir()+L"\\PhotoCoatStudio.html";
+    DWORD attr=GetFileAttributesW(path.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES || (attr&FILE_ATTRIBUTE_DIRECTORY) ||
+       reinterpret_cast<INT_PTR>(ShellExecuteW(owner,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32) {
+        MessageBoxW(owner,L"打不开贴图工坊。请确认 PhotoCoatStudio.html 与 CatCursor.exe 同目录，或双击 HTML 在浏览器打开。",L"猫猫贴图",MB_OK|MB_ICONWARNING);
+    }
 }
 
 // ---- Auto-start (per-user HKCU Run key; registry value only, no files written) ----
@@ -898,9 +985,14 @@ struct App {
         auto addChoice = [&](UINT id, const wchar_t* label, bool checked) {
             AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED), id, label);
         };
-        addChoice(IDM_COAT_BLACK,  L"黑猫", coat == cat::CatCoat::Black);
-        addChoice(IDM_COAT_ORANGE, L"橘猫", coat == cat::CatCoat::Orange);
-        addChoice(IDM_COAT_CALICO, L"三花猫", coat == cat::CatCoat::Calico);
+        const bool photo=cat::photoCoat().active();
+        addChoice(IDM_COAT_BLACK,  L"黑猫", !photo && coat == cat::CatCoat::Black);
+        addChoice(IDM_COAT_ORANGE, L"橘猫", !photo && coat == cat::CatCoat::Orange);
+        addChoice(IDM_COAT_CALICO, L"三花猫", !photo && coat == cat::CatCoat::Calico);
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,IDM_WORKSHOP,L"打开照片贴图工坊…");
+        AppendMenuW(menu,MF_STRING|(photo?MF_CHECKED:MF_UNCHECKED),IDM_PHOTO_IMPORT,L"导入照片皮肤 (.cattex)…");
+        AppendMenuW(menu,MF_STRING|(photo?MF_ENABLED:MF_GRAYED),IDM_PHOTO_RESTORE,L"恢复内置毛色");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         addChoice(IDM_SIZE_SMALL,  L"小", sizeVal == 55);
         addChoice(IDM_SIZE_MEDIUM, L"中", sizeVal == 78);
@@ -1622,9 +1714,19 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         g_app->randomTrips=!g_app->randomTrips;g_app->savePrefs();break;
                     case 1101:case 1102:case 1103:case 1104:case 1105:case 1106:case 1107:case 1108:case 1109:case IDM_HOLE_PREVIEW:
                         redrawNow=g_app->startPreview(LOWORD(wp),nowMs());break;
-                    case IDM_COAT_BLACK:  g_app->coat = cat::CatCoat::Black;  g_app->savePrefs(); redrawNow = true; break;
-                    case IDM_COAT_ORANGE: g_app->coat = cat::CatCoat::Orange; g_app->savePrefs(); redrawNow = true; break;
-                    case IDM_COAT_CALICO: g_app->coat = cat::CatCoat::Calico; g_app->savePrefs(); redrawNow = true; break;
+                    case IDM_WORKSHOP: openWorkshop(hwnd); break;
+                    case IDM_PHOTO_IMPORT:
+                        g_app->inTrayMenu=true;
+                        g_app->restoreCursor();
+                        redrawNow=importPhoto(hwnd);
+                        g_app->inTrayMenu=false;
+                        if(!g_app->suspended&&g_app->drawn)g_app->applyCursor(g_app->dragging);
+                        g_app->wake();break;
+                    case IDM_PHOTO_RESTORE: redrawNow=restorePhoto(hwnd);break;
+                    case IDM_COAT_BLACK: case IDM_COAT_ORANGE: case IDM_COAT_CALICO:
+                        if(cat::photoCoat().active() && !restorePhoto(hwnd))break;
+                        g_app->coat = LOWORD(wp)==IDM_COAT_BLACK ? cat::CatCoat::Black : LOWORD(wp)==IDM_COAT_ORANGE ? cat::CatCoat::Orange : cat::CatCoat::Calico;
+                        g_app->savePrefs(); redrawNow = true; break;
                     case IDM_SIZE_SMALL:  g_app->sizeVal = 55;  g_app->updateSpriteSizes(); g_app->savePrefs(); redrawNow = true; break;
                     case IDM_SIZE_MEDIUM: g_app->sizeVal = 78;  g_app->updateSpriteSizes(); g_app->savePrefs(); redrawNow = true; break;
                     case IDM_SIZE_LARGE:  g_app->sizeVal = 116; g_app->updateSpriteSizes(); g_app->savePrefs(); redrawNow = true; break;
@@ -1757,7 +1859,7 @@ int runRenderSamples(const std::wstring& outDir) {
             yb.draw(canvas);
         }
         canvas.restore();
-        savePremulBgraAsPng(outDir + L"\\" + s.filename, canvas.pixels(), W, H, true);
+        if(!savePremulBgraAsPng(outDir + L"\\" + s.filename, canvas.pixels(), W, H, true))return 5;
     }
     return 0;
 }
@@ -2063,6 +2165,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         freeArgs();
         return runSelfTest(hInst);
     }
+    // Offline diagnostic: exercises the same strict file reader and the full
+    // native renderer without changing saved prefs, the cursor, or any skin file.
+    if (argc >= 4 && wcscmp(argv[1], L"--render-photo") == 0) {
+        const std::wstring skin=argv[2],dir=argv[3];
+        freeArgs();
+        if(!loadPhotoFrom(skin,false,nullptr))return 4;
+        return runRenderSamples(dir);
+    }
     if (argc >= 3 && wcscmp(argv[1], L"--render-samples") == 0) {
         std::wstring dir = argv[2];
         freeArgs();
@@ -2092,6 +2202,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     g_app = &app;
     app.hInst = hInst;
     app.loadPrefs();
+    loadPhotoFrom(activePhotoPath(),false,nullptr);
     app.habits.next=3; // let the first quiet spell show a new behavior
     app.hole.seed(static_cast<uint32_t>(GetTickCount64())^GetCurrentProcessId());
     app.taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");

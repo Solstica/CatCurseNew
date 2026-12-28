@@ -2,6 +2,7 @@
 
 #include "canvas2d.h"
 #include "cat_pose.h"
+#include "photo_coat.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -28,12 +29,13 @@ public:
         std::vector<float>().swap(eA_);
         std::vector<int8_t>().swap(msNext_);
         sdfCap_=0;
+        std::vector<PhotoGridNode>().swap(photoGrid_);
     }
     int points() const {return FA_*pA_;}
     unsigned long long storage() const {
         size_t n=xA_.capacity()+eA_.capacity()+yA_.capacity();
         for(auto& v:partSDF_) n+=v.capacity();
-        return 4ull*n+msNext_.capacity();
+        return 4ull*n+msNext_.capacity()+photoGrid_.capacity()*sizeof(PhotoGridNode);
     }
     static constexpr double ELEV = 22.0 * DEG;
     static constexpr double SE = 0.3746065934159120; // sin(22 deg)
@@ -65,7 +67,8 @@ public:
     }
 
     void draw(Canvas2D& ctx, const CatPose& Q, const DrawOpts& opts) {
-        const CoatPalette& pal = (opts.coat == CatCoat::Orange) ? ORANGE_PAL
+        const bool photo = photoCoat().active();
+        const CoatPalette& pal = photo ? CALICO_PAL : (opts.coat == CatCoat::Orange) ? ORANGE_PAL
                                : (opts.coat == CatCoat::Calico) ? CALICO_PAL
                                                                 : BLACK_PAL;
         double J = opts.scale;
@@ -91,6 +94,7 @@ public:
         // Shape the raised hackles into pointed tufts, outlined in the same
         // sticker style as the normal silhouette, then covered at their roots
         // by the depth-tested fur contour. No effect on any normal pose.
+        if(photo)buildPhotoGrid(rig,G);
         if(rig.furRaised>.03){
             const double f=rig.furRaised;
             const auto up=project(rig.back);
@@ -109,7 +113,11 @@ public:
                 if(opts.outline){
                     ctx.setStrokeStyle(COL_STICKER);ctx.setLineWidth(4.0*f);ctx.stroke();
                 }
-                ctx.setFillStyle(pal.fur);ctx.fill();
+                if(photo){
+                    const double along=1.0-t;
+                    ctx.setFillStyle(RGBA::fromHex(photoCoat().sample(2,along,.13)));
+                } else ctx.setFillStyle(pal.fur);
+                ctx.fill();
             }
         }
 
@@ -123,9 +131,12 @@ public:
         ctx.setFillStyle(pal.fur);
         marchingSquares(xA_.data(), 0.0, 1, nullptr);
         traceContours(ctx);
-        ctx.fill();
+        if(photo){
+            ctx.fillTexture([&](double u,double v){return samplePhotoGrid(u,v);});
+        } else ctx.fill();
 
-        if (pal.hasStripe) {
+        if (photo) { /* The UV atlas replaces the entire fur layer. No stock markings. */ }
+        else if (pal.hasStripe) {
             ctx.save();
             ctx.clip();
             drawStripes(ctx, rig, Q, pal, hi);
@@ -1243,7 +1254,13 @@ private:
                 }
             }
         }
-        ctx.fill();
+        // Old monochrome material uses its original rim color. For photo coats
+        // an unrelated fixed beige rim looks like a see-through joint; darken
+        // the local visible texture instead, preserving the original rim shape.
+        if(photoCoat().active())ctx.fillTexture([&](double x,double y){
+            return PhotoCoat::mix256(samplePhotoGrid(x,y),0x192021u,40);
+        });
+        else ctx.fill();
     }
 
     struct BandPt {
@@ -1829,7 +1846,7 @@ private:
             ctx.setGlobalAlpha(baseAlpha * b * opts.eyeAlpha);
             auto& qA=eyeBuf; qA.clear();
             double i = std::max(c, 1.0 - smooth(a, 0.3, 0.55));
-            ctx.setStrokeStyle((h > 0.5 || i > 0.5) ? pal.lid : pal.eye);
+            ctx.setStrokeStyle((h > 0.5 || i > 0.5) ? pal.lid : (photoCoat().active() ? photoCoat().iris(side<0 ? 0 : 1) : pal.eye));
 
             if (h > 0.5) {
                 int k = hi ? 44 : 30;
@@ -2324,6 +2341,8 @@ private:
         }
         ctx.restore();
     }
+
+    #include "photo_coat_rig.inc"
 
     // Ellipsoid AoS/SoA scratch buffers (fixed size, zero heap allocations per frame)
     int ellCount_ = 0;

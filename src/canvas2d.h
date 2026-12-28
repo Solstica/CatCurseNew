@@ -392,6 +392,29 @@ public:
         });
     }
 
+    // Identical analytic coverage to fill(); only the straight RGB varies with position.
+    // Sampling uses logical canvas coordinates, so clips, group opacity and viewport cropping
+    // stay exactly as they are for other fills.
+    template<class Sampler> void fillTexture(Sampler&& getRgb) {
+        if(!pixels_||width_<=0||height_<=0||state_.globalAlpha<=1e-4)return;
+        scratch().ensureCover(stride_,height_);
+        const auto m=state_.mat;
+        const double det=m.a*m.d-m.b*m.c;
+        if(std::abs(det)<1.e-12){fill();return;}
+        const double ia=m.d/det,ib=-m.b/det,ic=-m.c/det,id=m.a/det;
+        auto col=[&](int x,int y){
+            const double dx=x+.5-m.e,dy=y+.5-m.f;
+            return getRgb(dx*ia+dy*ic,dx*ib+dy*id);
+        };
+        bands(0,[&]{
+            int minY=height_,maxY=-1,minX=width_,maxX=-1;
+            for(size_t i=0;i<subpathCount_;++i)
+                rasterizePolygonEdges(subpaths_[i].pts,minX,minY,maxX,maxY);
+            if(minY<=maxY)compositeCoverageImpl<true>(minY,maxY,minX,maxX,
+                state_.fillStyle,state_.globalAlpha,col);
+        });
+    }
+
     void stroke() {
         if (!pixels_ || width_ <= 0 || height_ <= 0) return;
         double effAlpha = (state_.strokeStyle.a / 255.0) * state_.globalAlpha;
@@ -604,12 +627,16 @@ private:
     }
 
     void compositeCoverage(int minY, int maxY, int minX, int maxX, RGBA color, double effAlpha) {
+        compositeCoverageImpl<false>(minY,maxY,minX,maxX,color,effAlpha,[](int,int){return 0u;});
+    }
+    template<bool Textured,class Samp>
+    void compositeCoverageImpl(int minY,int maxY,int minX,int maxX,RGBA color,double effAlpha,Samp sample) {
         dirtyMinY_=std::min(dirtyMinY_,minY-offsetY_);
         dirtyMaxY_=std::max(dirtyMaxY_,maxY-offsetY_);
 
         auto& sc = scratch();
         const float alphaScale = static_cast<float>(effAlpha * 255.0);
-        const uint32_t sr = color.r, sg = color.g, sb = color.b;
+        const uint32_t sr0 = color.r, sg0 = color.g, sb0 = color.b;
         const bool clipped = state_.clipActive;
         const int xEnd = std::min(width_ - 1, std::max(0, maxX + 1));
 
@@ -636,6 +663,12 @@ private:
                 }
                 if(clipped){sa=div255(sa*maskRow[dx]);if(!sa)continue;}
 
+                uint32_t sr=sr0,sg=sg0,sb=sb0;
+                if constexpr(Textured) {
+                    const uint32_t rgb=sample(x,y);
+                    if(sa>=255){dstRow[dx]=0xff000000u|rgb;continue;}
+                    sr=(rgb>>16)&255;sg=(rgb>>8)&255;sb=rgb&255;
+                }
                 uint32_t psb = div255(sb * sa);
                 uint32_t psg = div255(sg * sa);
                 uint32_t psr = div255(sr * sa);
